@@ -5,6 +5,12 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
+## Unreleased
+
+- **The convergence test checks the complementarity** (17): each bound multiplier times its unknown's distance from
+  the bound it names, relative to the objective's size. The stationarity alone took points for converged where the
+  QP's answer held bounds the point was not on yet. T1 623 (12 gained, none lost), T0, T1c, T2 as before.
+
 ## 0.14.1 (2026-11-27)
 
 The first release on PyPI, 0.14.0's code: 0.14.0's wheels were built but not published, their tests asking for scipy,

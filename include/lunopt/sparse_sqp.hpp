@@ -1339,6 +1339,29 @@ struct Context
 // a retry at a point that does not meet the constraints, once a restoration (16) has failed (from the first stall on,
 // as in LUNOPT 0.5.0, the shorter steps were taken where the restoration would have done better, and the iterations
 // of two low-thrust transfers crawled), else none.
+// The convergence test's (17) complementarity: each bound multiplier of the QP times the distance of its unknown, at
+// the point, from the bound the multiplier's sign names (nu_j > 0 the lower, nu_j < 0 the upper; a bound that is
+// infinite counts as a scale away): the objective's change the bound could still make, relative to the scaled
+// objective's size (at least 1). The QP's multipliers belong to its answer: where that holds bounds the point is not on
+// yet, they meet the stationarity there without the point being a KKT point (CUTEst's SIPOW1 to 4, ELATTAR, OET4: the
+// verdict's complementarity 1e-1 to 1e2). Relative to the gradient's size instead, a QP's interior point ended at
+// s nu = 1e-10 refused a KKT point whose scaled gradient is 5e-4 (CUTEst's LISWET3).
+[[nodiscard]] inline double complementarity( const Point& at, const Scales& s, const Eigen::VectorXd& nu )
+{
+    double worst = 0.0;
+    for ( Eigen::Index j = 0; j < nu.size(); ++j )
+    {
+        if ( nu[j] == 0.0 )
+        {
+            continue;
+        }
+        const double bound = nu[j] > 0.0 ? s.lower[j] : s.upper[j];
+        const double distance = std::isfinite( bound ) ? std::fabs( at.z[j] - bound ) : 1.0;
+        worst = std::max( worst, std::fabs( nu[j] ) * distance );
+    }
+    return worst / std::max( std::fabs( at.f ), 1.0 );
+}
+
 [[nodiscard]] inline double interior_floor( int attempt, bool met, double proximal, bool floored ) noexcept
 {
     return floored && attempt > 0 && !met ? proximal : 0.0;
@@ -1376,7 +1399,9 @@ struct Context
             // inclination by 30 degrees).
             const bool short_step =
                 std::max( g.proximal, inertia ) == 0.0 && step.p.cwiseAbs().maxCoeff() <= options.step_tolerance;
-            outcome.done = met_now && ( short_step || out.stationarity <= options.optimality );
+            const bool kkt_point =
+                out.stationarity <= options.optimality && complementarity( at, s, step.nu ) <= options.optimality;
+            outcome.done = met_now && ( short_step || kkt_point );
             if ( outcome.done )
             {
                 return outcome;
@@ -2169,9 +2194,11 @@ struct Kept
         const Eigen::VectorXd residual = x.grad + x.j.transpose() * step.lambda - step.nu;
         kept.stationarity = residual.cwiseAbs().maxCoeff() / std::max( x.grad.cwiseAbs().maxCoeff(), 1e-12 );
         kept.lambda = step.lambda;
-        if ( kept.stationarity <= options.optimality || step.p.cwiseAbs().maxCoeff() <= options.step_tolerance )
+        const bool kkt_point =
+            kept.stationarity <= options.optimality && complementarity( x, s, step.nu ) <= options.optimality;
+        if ( kkt_point || step.p.cwiseAbs().maxCoeff() <= options.step_tolerance )
         {
-            kept.converged = kept.stationarity <= options.optimality;
+            kept.converged = kkt_point;
             break;
         }
         const double descent = x.grad.dot( step.p );

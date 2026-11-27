@@ -719,6 +719,27 @@ TEST_CASE(
 }
 
 TEST_CASE(
+    "The convergence test's complementarity (17): the objective's change a bound could still make",
+    "[problem][sqp][sparse]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    impl::Point at;
+    at.z = vec( { 0.5, 2.0, 1.0, 7.0 } );
+    at.f = 4.0;
+    at.grad = vec( { 1.0, 1.0, 1.0, 1.0 } );
+    lunopt::detail::sqp_impl::Scales s;
+    s.lower = vec( { 0.0, -inf, 0.0, 7.0 } );
+    s.upper = vec( { 1.0, 3.0, inf, 9.0 } );
+    // nu_0 > 0 names the lower bound, 0.5 away; nu_1 < 0 the upper, 1 away; nu_2 < 0 an infinite upper bound, a scale
+    // away; nu_3 > 0 the lower bound the unknown is on. The largest product, 1, relative to | f | = 4.
+    CHECK( std::abs( impl::complementarity( at, s, vec( { 2.0, -1.0, -0.5, 9.0 } ) ) - 0.25 ) < 1e-15 );
+    CHECK( impl::complementarity( at, s, VectorXd::Zero( 4 ) ) == 0.0 );
+    // An objective below 1 in size: relative to 1.
+    at.f = 0.1;
+    CHECK( std::abs( impl::complementarity( at, s, vec( { 0.0, 0.0, -0.5, 0.0 } ) ) - 0.5 ) < 1e-15 );
+}
+
+TEST_CASE(
     "The KKT system refactored with other Sigma and delta solves as one assembled afresh, to the bit (7)",
     "[problem][sqp][sparse]" )
 {

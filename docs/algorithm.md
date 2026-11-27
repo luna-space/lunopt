@@ -251,8 +251,16 @@ restoration itself neither restores nor falls back.
 ```
 (17) converged:  every constraint met ( | g_i − t_i | ≤ τ_i ), and either
        the stationarity ‖ ∇f̂ + Ĵᵀ λ − ν ‖_∞ ≤ ε_opt max( ‖ ∇f̂ ‖_∞, 10^-12 ) with the QP's multipliers
-       (`optimality`, 10^-6), or a step of at most `step_tolerance` (10^-9 scales) where neither regularisation is on
+       (`optimality`, 10^-6) and the complementarity max_j | ν_j | d_j ≤ ε_opt max( | f̂ |, 1 ), d_j the distance of
+       ẑ_j from the bound ν_j's sign names (ν_j > 0 the lower, ν_j < 0 the upper; 1 where that bound is infinite),
+     or a step of at most `step_tolerance` (10^-9 scales) where neither regularisation is on
 ```
+
+The complementarity is the objective's change a bound could still make. The QP's multipliers belong to its answer:
+where that answer holds bounds the point is not on yet, they meet the stationarity at the point without its being a
+KKT point, and the stationarity alone took such points for converged (CUTEst's SIPOW1 to 4, ELATTAR, OET4). It is
+measured against the objective's size, not the gradient's: a QP's interior point ends with products of slack and
+multiplier of 10^-10, which against a scaled gradient of 5·10^-4 would refuse a KKT point (CUTEst's LISWET3).
 
 A short step counts only where the inertia correction alone shortened it: the trust region makes steps short far from
 an optimum. At every new point, before its Hessian is evaluated, the test runs with the least-squares multipliers
