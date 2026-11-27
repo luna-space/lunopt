@@ -2030,20 +2030,36 @@ struct Start
 // the start alone, iterations that keep the constraints met, each trial point of the QP's step corrected back onto
 // them and judged by the objective alone.
 
-// The best feasible point met: the least objective among the points meeting every constraint (scaled).
+// The best feasible point met (scaled), with its stationarity and its QP's multipliers where known.
 // NOLINTBEGIN(readability-redundant-member-init): explicit {} so that designated initialisers may omit them
 struct Feasible
 {
     Eigen::VectorXd z{};
     double f{ std::numeric_limits< double >::infinity() };
+    double stationarity{ std::numeric_limits< double >::infinity() };
+    Eigen::VectorXd lambda{}; // its QP's multipliers
 };
 // NOLINTEND(readability-redundant-member-init)
 
-inline void keep_best( std::optional< Feasible >& best, const Point& at, const Scales& s )
+// Whether a feasible point with objective f and stationarity `stationarity` is better than `best`: a lower objective,
+// or where the two differ by less than the optimality tolerance (relative to the objective's size, at least 1), the
+// more stationary.
+[[nodiscard]] inline bool better( double f, double stationarity, const Feasible& best, double optimality )
 {
-    if ( met( at, s ) && ( !best || at.f < best->f ) )
+    const double tie = optimality * std::max( std::fabs( best.f ), 1.0 );
+    return f < best.f - tie || ( f <= best.f + tie && stationarity < best.stationarity );
+}
+
+// The best feasible point met (better), with its stationarity and its QP's multipliers where known. By the objective
+// alone, the iterations near CUTEst's LUKVLI17's optimum (moving along a flat face of its objective) left a point of
+// stationarity 1e-7 for others 1e-9 lower whose stationarity was 1e-2.
+inline void keep_best(
+    std::optional< Feasible >& best, const Point& at, const Scales& s, double stationarity,
+    const Eigen::VectorXd& lambda, double optimality )
+{
+    if ( met( at, s ) && ( !best || better( at.f, stationarity, *best, optimality ) ) )
     {
-        best = Feasible{ .z = at.z, .f = at.f };
+        best = Feasible{ .z = at.z, .f = at.f, .stationarity = stationarity, .lambda = lambda };
     }
 }
 
@@ -2339,6 +2355,23 @@ struct Kept
 {
     if ( met( at, scaling.s ) )
     {
+        // An answer that meets the constraints stays, unless the iterations met a better feasible point, which then
+        // answers with its QP's multipliers (CUTEst's LUKVLI17 stalled at a point of stationarity 5e-3 after one of
+        // 1e-7 whose objective was the same to nine digits).
+        if ( best && best->lambda.size() > 0 &&
+             better(
+                 best->f, best->stationarity, Feasible{ .z = at.z, .f = at.f, .stationarity = out.stationarity },
+                 options.optimality ) )
+        {
+            auto there = values_at( p, scaling, best->z, out.evaluations );
+            if ( there && add_jacobian( p, scaling, *there ) )
+            {
+                ++out.counters.jacobians;
+                at = std::move( *there );
+                out.multipliers = best->lambda;
+                out.stationarity = best->stationarity;
+            }
+        }
         out.stop = SqpStop::Feasible;
         return {};
     }
@@ -2418,7 +2451,7 @@ inline std::expected< SqpResult, Error > solve(
     impl::filter_from( progress, at, inner.theta_max );
     const impl::Report report{ .options = options, .s = s, .start = clock };
     std::optional< impl::Feasible > best; // the fallback's start: the best feasible point met
-    impl::keep_best( best, at, s );
+    impl::keep_best( best, at, s, std::numeric_limits< double >::infinity(), {}, options.optimality );
     for ( ; out.iterations < options.max_iterations; ++out.iterations )
     {
         const double multipliers = impl::regularised_for( progress, out );
@@ -2436,6 +2469,8 @@ inline std::expected< SqpResult, Error > solve(
         out.counters.inertia += static_cast< int >( *inertia > 0.0 );
         auto outcome =
             impl::iterate( { .problem = p, .scaling = scaling, .options = options }, kkt, *inertia, at, progress, out );
+        // The point's stationarity is known now (the test (17) at its QP's step): the best feasible point's tie-break.
+        impl::keep_best( best, at, s, out.stationarity, out.multipliers, options.optimality );
         if ( !outcome )
         {
             return std::unexpected{ outcome.error() };
@@ -2472,7 +2507,7 @@ inline std::expected< SqpResult, Error > solve(
         out.stationarity = here;
         report( at, &*outcome, out );
         impl::move_to( progress, at, *outcome->accepted );
-        impl::keep_best( best, at, s );
+        impl::keep_best( best, at, s, std::numeric_limits< double >::infinity(), {}, options.optimality );
         // Converged, or (a restoration's) a point enough for the main iterations: its purpose. Where not converged, the
         // test (17) left the stationarity as it was (there == here).
         if ( *done || impl::enough_for( inner, at, s ) )

@@ -14,6 +14,9 @@ solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 - **The KKT system's second block's regularisation scaled to the multipliers** (7) once a step has left its
   linearised constraints unmet: degenerate active sets with large multipliers no longer keep linear constraints 1e-6
   off (CUTEst's model predictive control QPs: 26 of 45 solved, 9 before). T1 641, T1c 35.6, T2 100, T0 as before.
+- **The fallback answers with the best feasible point met** also where the iterations' own answer meets the constraints
+  but a point they met before was better (a lower objective, or as low and more stationary); the best feasible point is
+  chosen by the same rule. T1 647, T2 103, T0, T1c as before.
 
 ## 0.14.1 (2026-11-27)
 

@@ -724,6 +724,19 @@ TEST_CASE(
     CHECK( std::abs( kkt.solve( vec( { 1.0 } ) )[0] - 1.0 / ( 1.0 - impl::Kkt::delta_s ) ) < 1e-12 );
 }
 
+TEST_CASE(
+    "The fallback's best feasible point: the objective first, ties by stationarity (19)", "[problem][sqp][sparse]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    const impl::Feasible best{ .z = vec( { 0.0 } ), .f = 100.0, .stationarity = 1e-3 };
+    // A lower objective by more than the tie (1e-6 relative to | f | = 100: 1e-4) wins whatever its stationarity.
+    CHECK( impl::better( 99.9998, 1.0, best, 1e-6 ) );
+    // Within the tie, the more stationary wins; a higher objective beyond it never does.
+    CHECK( impl::better( 100.00005, 1e-7, best, 1e-6 ) );
+    CHECK( !impl::better( 100.00005, 1e-2, best, 1e-6 ) );
+    CHECK( !impl::better( 100.001, 1e-9, best, 1e-6 ) );
+}
+
 TEST_CASE( "The KKT system's second block's regularisation for the multipliers' size (7)", "[problem][sqp][sparse]" )
 {
     namespace impl = pr::detail::sparse_sqp_impl;

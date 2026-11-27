@@ -290,10 +290,13 @@ result.
 
 **The feasibility fallback** (the option `fallback`, on by default): a solve once feasible never ends worse than its
 best feasible point. Where the iterations end without converging, an answer that meets the constraints stays, as
-`Feasible` (CUTEst's MPC QPs stall at their optima, where the keeping iterations would only spend time). Else the answer
-is replaced by that of feasibility-keeping iterations started from the best feasible point the iterations met (the least
-objective among the points meeting every constraint), or, where they met none, from a feasible point sought from the
-start alone, the objective ignored:
+`Feasible` (CUTEst's MPC QPs stall at their optima, where the keeping iterations would only spend time), unless the
+iterations met a better feasible point, which then answers with its QP's multipliers: a lower objective, or where two
+objectives differ by less than the optimality tolerance (relative to their size, at least 1) the more stationary point
+(CUTEst's LUKVLI17 stalled at a stationarity of 5·10^-3 after a point of 10^-7 whose objective was the same to nine
+digits). Else the answer is replaced by that of feasibility-keeping iterations started from the best feasible point the
+iterations met (by the same rule), or, where they met none, from a feasible point sought from the start alone, the
+objective ignored:
 
 ```
 (19) min_x  ½ ‖ ( g( x ) − t ) / τ ‖²   within the bounds,   by the SQP with the Gauss–Newton Hessian Jᵀ D² J,
