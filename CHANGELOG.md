@@ -11,6 +11,9 @@ solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
   the bound it names, within the stationarity's tolerance relative to the gradient's size or below 10^-8. The
   stationarity alone took points for converged where the QP's answer held bounds the point was not on yet. T1 623 (12
   gained, none lost), T0, T1c, T2 as before.
+- **The KKT system's second block's regularisation scaled to the multipliers** (7) once a step has left its
+  linearised constraints unmet: degenerate active sets with large multipliers no longer keep linear constraints 1e-6
+  off (CUTEst's model predictive control QPs: 26 of 45 solved, 9 before). T1 641, T1c 35.6, T2 100, T0 as before.
 
 ## 0.14.1 (2026-11-27)
 

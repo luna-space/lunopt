@@ -248,13 +248,26 @@ class Kkt
 public:
     static constexpr double delta_s = 1e-8;
 
-    // counters: where the factors are counted and timed (none: not).
-    Kkt( const SparseMatrix& w, const SparseMatrix& j, SqpCounters* counters = nullptr )
+    // The second block's static regularisation for multipliers of the size `multipliers` (their largest): 1e-8 over
+    // that size (at least 1), within 1e-10 and 1e-8. Where the constraints' rows are dependent (a degenerate active
+    // set), refinement cannot take it out, and the step leaves delta_c lambda in them: with multipliers of 1e2 to 1e4,
+    // CUTEst's MPC QPs kept their linear constraints 1e-6 off (IPOPT meets them to 1e-8) and ran out of time. At 1e-10
+    // for every system the factor without pivoting lost others (ACOPP300, GAUSSELM, LEAKNET); for multipliers of 1 or
+    // less it stays 1e-8.
+    [[nodiscard]] static double delta_c_for( double multipliers ) noexcept
+    {
+        return std::clamp( 1e-8 / std::max( multipliers, 1.0 ), 1e-10, 1e-8 );
+    }
+
+    // counters: where the factors are counted and timed (none: not); multipliers: the size of the multipliers expected
+    // (delta_c_for; 0: 1e-8).
+    Kkt( const SparseMatrix& w, const SparseMatrix& j, SqpCounters* counters = nullptr, double multipliers = 0.0 )
         : w_{ &w }
         , j_{ &j }
         , n_{ w.rows() }
         , m_{ j.rows() }
         , counters_{ counters }
+        , delta_c_{ delta_c_for( multipliers ) }
     {
         rows_ = Eigen::VectorXd::Ones( m_ );
         Eigen::VectorXd largest = Eigen::VectorXd::Zero( m_ );
@@ -368,7 +381,7 @@ private:
         }
         for ( Eigen::Index i = 0; i < m_; ++i )
         {
-            entries.emplace_back( n_ + i, n_ + i, -delta_s );
+            entries.emplace_back( n_ + i, n_ + i, -delta_c_ );
         }
         k_.resize( n_ + m_, n_ + m_ );
         k_.setFromTriplets( entries.begin(), entries.end() );
@@ -444,6 +457,7 @@ private:
     Eigen::Index n_;
     Eigen::Index m_;
     SqpCounters* counters_;
+    double delta_c_;
     Eigen::VectorXd rows_;
     SparseMatrix equilibrated_;
     Eigen::VectorXd sigma_;
@@ -490,6 +504,23 @@ private:
         delta *= growth;
     }
     return std::unexpected{ error( "the KKT system has no factor of the right inertia (J rank deficient?)" ) };
+}
+
+// The KKT system of W and J factored with the inertia correction (8), its second block's regularisation for
+// multipliers of the size `multipliers` (Kkt::delta_c_for); where that finds no factor of the right inertia, 1e-8 again
+// (a Jacobian short of rank needs it: CUTEst's LUKVLI14 at 1e-10). The inertia correction used, or an error.
+[[nodiscard]] inline std::expected< double, Error > factor_system(
+    std::optional< Kkt >& system, const SparseMatrix& w, const SparseMatrix& j, SqpCounters* counters,
+    double multipliers, double& last )
+{
+    system.emplace( w, j, counters, multipliers );
+    auto inertia = regularise( *system, last );
+    if ( !inertia && Kkt::delta_c_for( multipliers ) < Kkt::delta_s )
+    {
+        system.emplace( w, j, counters, 0.0 );
+        inertia = regularise( *system, last );
+    }
+    return inertia;
 }
 
 // The QP's answer.
@@ -1307,6 +1338,9 @@ struct Progress
                                          // initialisers may omit it
     double stall_stationarity{ 0.0 };
     bool moved{ false };
+    // Whether a step has left its linearised constraints unmet (the KKT system's second block's regularisation then
+    // scaled to the multipliers from the next iteration on: Kkt::delta_c_for).
+    bool unmet_steps{ false };
     // The bounds the last interior point's answer held, the next QP's first guess (9).
     Sides sides{}; // NOLINT(readability-redundant-member-init): explicit {} so that designated initialisers may omit it
 };
@@ -1334,6 +1368,26 @@ struct Context
     const SqpOptions& options;
 };
 // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
+
+// Whether the step leaves a tenth of a tolerance in its own linearised constraints: the KKT system's second block's
+// regularisation was then too large for these multipliers (CUTEst's MPC QPs: 1e-6 left, the tolerance 1e-8), and the
+// solve's later systems take it scaled to them (Kkt::delta_c_for).
+[[nodiscard]] inline bool leaves_unmet( const Point& at, const Step& step, const Scaling& scaling )
+{
+    if ( at.c.size() == 0 )
+    {
+        return false;
+    }
+    const Eigen::VectorXd linear = at.j * step.p + at.c;
+    return ( linear.cwiseAbs().array() > 0.1 * scaling.row.array() * scaling.s.tolerance.array() ).any();
+}
+
+// The size of the multipliers the next KKT system is regularised for: the last QP's, once a step has left its
+// linearised constraints unmet (leaves_unmet), else none (its second block's 1e-8).
+[[nodiscard]] inline double regularised_for( const Progress& progress, const SqpResult& out )
+{
+    return progress.unmet_steps && out.multipliers.size() > 0 ? out.multipliers.cwiseAbs().maxCoeff() : 0.0;
+}
 
 // The bounds' interior point's regularisation to start from (docs/algorithm.md, after (10)): the trust region's (11) on
 // a retry at a point that does not meet the constraints, once a restoration (16) has failed (from the first stall on,
@@ -1405,6 +1459,7 @@ constexpr double complementarity_floor = 1e-8;
         {
             const Eigen::VectorXd residual = at.grad + at.j.transpose() * step.lambda - step.nu;
             out.stationarity = residual.cwiseAbs().maxCoeff() / std::max( at.grad.cwiseAbs().maxCoeff(), 1e-12 );
+            g.unmet_steps = g.unmet_steps || leaves_unmet( at, step, context.scaling );
             out.multipliers = step.lambda;
             // A short step is convergence (17) only where nothing but the inertia correction shortened it: the trust
             // region's regularisation makes steps short far from an optimum (a low-thrust transfer turning the
@@ -2103,6 +2158,14 @@ inline void keep_best( std::optional< Feasible >& best, const Point& at, const S
     out.evaluations += result->evaluations;
     out.counters.fallback_iterations += result->iterations;
     add_counters( out.counters, result->counters );
+    // Its iterations kept in the history as they were reported, marked and numbered on (they were reported and not
+    // kept before 0.15).
+    for ( SqpIteration it : result->history )
+    {
+        it.iteration += base;
+        it.fallback = true;
+        out.history.push_back( it );
+    }
     Eigen::VectorXd z = result->z.cwiseQuotient( s.variable ).cwiseMax( s.lower ).cwiseMin( s.upper );
     auto g = p.values( z.cwiseProduct( s.variable ) );
     if ( !g || !( ( *g - s.target ).cwiseAbs().array() <= s.tolerance.array() ).all() )
@@ -2195,12 +2258,17 @@ struct Kept
         {
             return std::unexpected{ w.error() };
         }
-        Kkt kkt{ *w, x.j, &out.counters };
-        const auto inertia = regularise( kkt, last_delta );
+        std::optional< Kkt > system;
+        const auto inertia = factor_system( system, *w, x.j, &out.counters, 0.0, last_delta );
         if ( !inertia )
         {
             return std::unexpected{ inertia.error() };
         }
+        if ( !system )
+        {
+            return std::unexpected{ error( "a KKT system not made" ) };
+        }
+        Kkt& kkt = *system;
         double delta = *inertia;
         const Step step = qp_step( kkt, delta, 0.0, x, s, out.counters, sides );
         const Eigen::VectorXd residual = x.grad + x.j.transpose() * step.lambda - step.nu;
@@ -2353,12 +2421,18 @@ inline std::expected< SqpResult, Error > solve(
     impl::keep_best( best, at, s );
     for ( ; out.iterations < options.max_iterations; ++out.iterations )
     {
-        impl::Kkt kkt{ *w, at.j, &out.counters };
-        const auto inertia = impl::regularise( kkt, progress.last_delta );
+        const double multipliers = impl::regularised_for( progress, out );
+        std::optional< impl::Kkt > system;
+        const auto inertia = impl::factor_system( system, *w, at.j, &out.counters, multipliers, progress.last_delta );
         if ( !inertia )
         {
             return std::unexpected{ inertia.error() };
         }
+        if ( !system )
+        {
+            return std::unexpected{ impl::error( "a KKT system not made" ) };
+        }
+        impl::Kkt& kkt = *system;
         out.counters.inertia += static_cast< int >( *inertia > 0.0 );
         auto outcome =
             impl::iterate( { .problem = p, .scaling = scaling, .options = options }, kkt, *inertia, at, progress, out );

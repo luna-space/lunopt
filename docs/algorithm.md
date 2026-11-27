@@ -93,12 +93,18 @@ with `δ = max( δ_w, δ_t )`, the inertia correction (8) or the trust region's 
 
 by a sparse LDLᵀ factor without pivoting (Eigen's `SimplicialLDLT`, the approximate minimum degree ordering), with Σ
 diagonal (0 for the equality-constrained step; the bounds' terms in (9) and (10)). Inside the factor, Ĵ's rows are
-equilibrated by their largest entries, and static regularisations `+δ_s` on the first block and `−δ_s` on the second
-(`δ_s = 10^-8`) make the matrix quasi-definite where W is positive definite, which keeps a factor without pivoting
+equilibrated by their largest entries, and static regularisations `+δ_s` on the first block and `−δ_c` on the second
+(`δ_s = δ_c = 10^-8`) make the matrix quasi-definite where W is positive definite, which keeps a factor without pivoting
 stable (Gill, Saunders and Shinnerl 1996); iterative refinement against the matrix without them takes them out of the
-answer. One iteration factors the same matrix many times with other values on the diagonal alone (the inertia
-correction, the trust region's retries, the interior point's iterations), so the ordering and the elimination tree are
-computed once a system, and each factor after that is the numeric one alone.
+answer. Where the constraints' rows are dependent (a degenerate active set), refinement cannot take `δ_c` out, and the
+step leaves `δ_c λ` in its linearised constraints: once a step has left a tenth of a tolerance there, the solve's later
+systems take `δ_c = 10^-8 / max( 1, ‖ λ ‖_∞ )`, within `10^-10` and `10^-8`, and `10^-8` again where that finds no
+factor of the right inertia (a Jacobian short of rank needs it). With multipliers of 10^2 to 10^4, CUTEst's model
+predictive control QPs kept their linear constraints 10^-6 off, where IPOPT meets them to 10^-8, until the time ran out;
+`δ_c = 10^-10` for every system lost others the factor without pivoting needed it for. One iteration factors the same
+matrix many times with other values on the diagonal alone (the inertia correction, the trust region's retries, the
+interior point's iterations), so the ordering and the elimination tree are computed once a system, and each factor after
+that is the numeric one alone.
 
 **The inertia correction** (IPOPT's rule, Wächter and Biegler 2006, with a faster way down):
 

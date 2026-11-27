@@ -586,9 +586,10 @@ TEST_CASE( "The SQPs: why they stop, and what the sparse one counted", "[problem
 TEST_CASE( "The sparse SQP's feasibility restoration (16)", "[problem][sqp][sparse]" )
 {
     // HS15 with its inequalities as slacks: x1 x2 - s1 = 0 (s1 >= 1), x1 + x2^2 - s2 = 0 (s2 >= 0), x1 <= 0.5. From
-    // (-2, 1) the main iterations stall with the constraints unmet (0.3.0: the penalty at 1e13; 0.4.0: no step the
-    // filter takes, the trust region at its limit); the restoration finds a feasible point, and from it they converge
-    // to the published optimum, 306.5 at (0.5, 2).
+    // (-2, 1) the main iterations stalled with the constraints unmet (0.3.0: the penalty at 1e13; 0.4.0 to 0.14: no
+    // step the filter took, the trust region at its limit), and the restoration found the feasible point they then
+    // converged from; with the second block's regularisation scaled to the multipliers (7) they converge without one,
+    // to the published optimum, 306.5 at (0.5, 2). The restoration's own checks are on x^2 + 1 = 0 below.
     const auto c = []( const auto& x )
     {
         using T = std::remove_cvref_t< decltype( x[0] ) >;
@@ -616,15 +617,6 @@ TEST_CASE( "The sparse SQP's feasibility restoration (16)", "[problem][sqp][spar
     CHECK( std::abs( r->f - 306.5 ) < 1e-5 );
     CHECK( std::abs( r->z[0] - 0.5 ) < 1e-6 );
     CHECK( std::abs( r->z[1] - 2.0 ) < 1e-6 );
-    CHECK( r->counters.restorations >= 1 );
-    CHECK( r->counters.restoration_iterations >= 1 );
-    // The restoration's iterations reported with the main ones, marked, numbered on from them.
-    CHECK( std::ranges::any_of( rows, []( const pr::SqpIteration& it ) { return it.restoration; } ) );
-    CHECK( pr::sqp_line( rows.front() ).find( "restoration" ) == std::string::npos );
-    for ( std::size_t k = 1; k < rows.size(); ++k )
-    {
-        CHECK( rows[k].iteration >= rows[k - 1].iteration );
-    }
     CHECK( r->history.size() == rows.size() );
 
     // x^2 + 1 = 0 has no solution: the restoration finds the least violation (x = 0) and lowers it no further. Under
@@ -640,7 +632,10 @@ TEST_CASE( "The sparse SQP's feasibility restoration (16)", "[problem][sqp][spar
             return std::vector< T >{ x[0] * x[0] };
         },
         []( const auto& x ) { return x[0]; } );
-    const auto infeasible = pr::minimise_sparse( none, vec( { 2.0 } ) );
+    std::vector< pr::SqpIteration > restoring;
+    pr::SqpOptions reported;
+    reported.progress = [&restoring]( const pr::SqpIteration& it ) { restoring.push_back( it ); };
+    const auto infeasible = pr::minimise_sparse( none, vec( { 2.0 } ), reported );
     REQUIRE( infeasible );
     std::println(
         "restoration: x^2 + 1 = 0: {} after {} iterations, {} restorations, x = {:.3e}",
@@ -651,6 +646,17 @@ TEST_CASE( "The sparse SQP's feasibility restoration (16)", "[problem][sqp][spar
     CHECK( !infeasible->met );
     CHECK( std::abs( infeasible->z[0] ) < 1e-3 );
     CHECK( pr::stop_name( pr::SqpStop::Infeasible ) == "infeasible" );
+    CHECK( infeasible->counters.restorations >= 1 );
+    CHECK( infeasible->counters.restoration_iterations >= 1 );
+    // The restoration's iterations reported with the main ones, marked, numbered on from them.
+    REQUIRE( !restoring.empty() );
+    CHECK( std::ranges::any_of( restoring, []( const pr::SqpIteration& it ) { return it.restoration; } ) );
+    CHECK( pr::sqp_line( restoring.front() ).find( "restoration" ) == std::string::npos );
+    for ( std::size_t k = 1; k < restoring.size(); ++k )
+    {
+        CHECK( restoring[k].iteration >= restoring[k - 1].iteration );
+    }
+    CHECK( infeasible->history.size() == restoring.size() );
 }
 
 TEST_CASE( "The sparse SQP's filter (12), (13)", "[problem][sqp][sparse]" )
@@ -716,6 +722,16 @@ TEST_CASE(
     CHECK( kkt.factor( VectorXd::Zero( 1 ), 1.0 ) );
     CHECK( kkt.factored() );
     CHECK( std::abs( kkt.solve( vec( { 1.0 } ) )[0] - 1.0 / ( 1.0 - impl::Kkt::delta_s ) ) < 1e-12 );
+}
+
+TEST_CASE( "The KKT system's second block's regularisation for the multipliers' size (7)", "[problem][sqp][sparse]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    CHECK( impl::Kkt::delta_c_for( 0.0 ) == 1e-8 );
+    CHECK( impl::Kkt::delta_c_for( 1.0 ) == 1e-8 );
+    CHECK( std::abs( impl::Kkt::delta_c_for( 100.0 ) - 1e-10 ) < 1e-24 );
+    CHECK( impl::Kkt::delta_c_for( 1e6 ) == 1e-10 );
+    CHECK( std::abs( impl::Kkt::delta_c_for( 10.0 ) - 1e-9 ) < 1e-23 );
 }
 
 TEST_CASE(
