@@ -731,12 +731,15 @@ TEST_CASE(
     s.lower = vec( { 0.0, -inf, 0.0, 7.0 } );
     s.upper = vec( { 1.0, 3.0, inf, 9.0 } );
     // nu_0 > 0 names the lower bound, 0.5 away; nu_1 < 0 the upper, 1 away; nu_2 < 0 an infinite upper bound, a scale
-    // away; nu_3 > 0 the lower bound the unknown is on. The largest product, 1, relative to | f | = 4.
-    CHECK( std::abs( impl::complementarity( at, s, vec( { 2.0, -1.0, -0.5, 9.0 } ) ) - 0.25 ) < 1e-15 );
+    // away; nu_3 > 0 the lower bound the unknown is on. The largest product: 1.
+    CHECK( std::abs( impl::complementarity( at, s, vec( { 2.0, -1.0, -0.5, 9.0 } ) ) - 1.0 ) < 1e-15 );
     CHECK( impl::complementarity( at, s, VectorXd::Zero( 4 ) ) == 0.0 );
-    // An objective below 1 in size: relative to 1.
-    at.f = 0.1;
-    CHECK( std::abs( impl::complementarity( at, s, vec( { 0.0, 0.0, -0.5, 0.0 } ) ) - 0.5 ) < 1e-15 );
+    // Met within the tolerance relative to the gradient's size (1e-6 here), or below the floor.
+    CHECK( impl::complementary( at, s, vec( { 1.9e-6, 0.0, 0.0, 9.0 } ), 1e-6 ) );
+    CHECK( !impl::complementary( at, s, vec( { 2.1e-6, 0.0, 0.0, 9.0 } ), 1e-6 ) );
+    at.grad = vec( { 1e-4, 0.0, 0.0, 0.0 } );
+    CHECK( impl::complementary( at, s, vec( { 1.9e-8, 0.0, 0.0, 0.0 } ), 1e-6 ) );
+    CHECK( !impl::complementary( at, s, vec( { 2.1e-8, 0.0, 0.0, 0.0 } ), 1e-6 ) );
 }
 
 TEST_CASE(

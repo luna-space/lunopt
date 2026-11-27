@@ -8,8 +8,9 @@ solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 ## Unreleased
 
 - **The convergence test checks the complementarity** (17): each bound multiplier times its unknown's distance from
-  the bound it names, relative to the objective's size. The stationarity alone took points for converged where the
-  QP's answer held bounds the point was not on yet. T1 623 (12 gained, none lost), T0, T1c, T2 as before.
+  the bound it names, within the stationarity's tolerance relative to the gradient's size or below 10^-8. The
+  stationarity alone took points for converged where the QP's answer held bounds the point was not on yet. T1 623 (12
+  gained, none lost), T0, T1c, T2 as before.
 
 ## 0.14.1 (2026-11-27)
 
