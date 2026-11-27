@@ -65,7 +65,7 @@ build = ["cp312-*", "cp313-*", "cp314-*"]
 skip = ["*-musllinux_*"]
 build-verbosity = 1
 test-command = "python -m unittest discover -s {project}/python/tests -v"
-test-requires = ["numpy"]
+test-requires = ["numpy", "scipy", "pygmo"]
 
 [tool.cibuildwheel.linux]
 archs = ["x86_64"]
