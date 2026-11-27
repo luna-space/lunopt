@@ -1,0 +1,522 @@
+# The algorithm
+
+LUNOPT, the Lightweight Unified Nonlinear OPTimiser, minimises a smooth objective subject to smooth equality
+constraints and bounds. This document is its algorithm, with the equations the code's comments cite by number: (1) to
+(28) here, (D1) to (D4) for the Hessian by differences, (Q1) to (Q3) for the quasi-Newton Hessian and (S1) to (S6) for
+the sensitivity. It describes LUNOPT 0.14.0.
+
+LUNOPT holds:
+
+- **the sparse SQP** (`sparse_sqp.hpp`, `minimise_sparse`), the main solver, for problems of up to about 10^4
+  unknowns whose Jacobian and Hessian are sparse: collocations, multiple shooting, discretised optimal control;
+  sections 1 to 4;
+- **the dense SQP** (`sqp.hpp`, `minimise`) for problems of tens of unknowns without second derivatives, on the dense
+  QP of `qp.hpp`; section 5;
+- **the dense solver** (`dense_solver.hpp`) for equations alone: Newton, least norm or least squares; section 6;
+- **the Lagrangian's Hessian** for the sparse SQP: the problem's own (exact, or by dual numbers from `ad.hpp`), by
+  differences of the gradient (`differences.hpp`), or by quasi-Newton updates (`quasi_newton.hpp`); section 7;
+- **an optimum's parametric sensitivity** (`sensitivity.hpp`); section 8;
+- **the diagnosis** of a solve (`sqp_diagnosis.hpp`) and the report of its iterations; section 9.
+
+The notation: z the unknowns, n of them; g the constraint functions, m of them, J = ∂g/∂z their Jacobian; f the
+objective; l and u the bounds; scaled quantities carry a hat. Vectors are columns; `∘` is the elementwise product.
+
+## 1. The problem
+
+```
+(1)  min f( x )   subject to   g_i( x ) = t_i  within the tolerance τ_i  ( | g_i( x ) − t_i | ≤ τ_i ),   l ≤ x ≤ u
+     an inequality  c_L,i ≤ c_i( x ) ≤ c_U,i:  the equation  c_i( x ) − ξ_i = 0  on a slack  c_L,i ≤ ξ_i ≤ c_U,i
+```
+
+A constraint is an equation with a target `t_i` and a tolerance `τ_i`, which says when it is met. A bound may be
+infinite. The problem gives `g` alone (at the trial points of a line search), `g` with its sparse Jacobian (at the
+points accepted), the objective with its gradient, and the Lagrangian's Hessian (5) or the means to have it (section 7).
+
+**Inequalities.** The solvers know equations and bounds only: a nonlinear inequality, or a range, becomes an equation on
+a slack unknown whose bounds carry it (the second line of (1); `c( x ) ≤ 0` has `c_L = −∞`, `c_U = 0`). The Python layer
+does so for every constraint whose `constraint_lower` and `constraint_upper` differ, the pygmo algorithm for pygmo's
+inequalities, the benchmarks' harness for CUTEst's; a C++ problem declares the slack itself, an unknown with those
+bounds and the constraint `c_i( x ) − ξ_i` with the target 0. The slack starts at `c_i( x_0 )` clipped into its range,
+so that its equation starts met wherever the range holds the start's value; its column of the Jacobian is `−e_i` and its
+Hessian is zero. The SQP then sees bounds alone: an active inequality is a slack on its bound, which the QP holds (9) or
+its interior point finds (10), while the filter (12) and the convergence test (17) see the equation's violation; the
+slack never leaves its range, since every step stays within the bounds. At a solution the slack's row of the
+stationarity (4) gives its bound's multiplier `ν_ξ = −λ_i`, so the constraint's own multiplier is `λ_i ≥ 0` at the upper
+end of its range, `λ_i ≤ 0` at the lower end and 0 between. A result reports x alone; the diagnosis (28) and the
+sensitivity (S5) name a held inequality by its slack (`slack <name>`). This is the slack form IPOPT uses as well; on the
+benchmarks the problems with many inequalities are where LUNOPT is weakest (docs/benchmarks.md, T2).
+
+**The scaling.** Every unknown has a scale `s_j`, the objective a scale `f_s` (the option `objective_scale`, else
+`| f |` at the start, 1 where that is 0):
+
+```
+(2)  ẑ = x / s,   f̂ = f / f_s,   l̂ = l / s,   û = u / s
+(3)  c_i = r_i ( g_i − t_i ),   r_i = 1 / max_j | ∂g_i / ∂ẑ_j |  at the start   (1 where the row is empty)
+```
+
+The constraints' factors `r` are fixed for a solve. They weigh the constraints as the algorithm sees them, as IPOPT
+and WORHP scale them; the tolerances only say when a constraint is met. (Scaling by the tolerances instead, as the
+dense SQP does, makes a constraint with a tight tolerance dominate every merit: a defect of a collocation 10^-8 off,
+against a tolerance of 10^-10, would count 100.)
+
+**The multipliers.** At a solution, with λ the constraints' multipliers and ν the bounds':
+
+```
+(4)  ∇f̂ + Ĵᵀ λ − ν = 0,   ν_j ≥ 0 at a lower bound,   ν_j ≤ 0 at an upper bound,   ν_j = 0 where free
+```
+
+**The Lagrangian's Hessian**, for the weights σ (the objective's) and y (the constraints'):
+
+```
+(5)  W = σ ∇²f + Σ_i y_i ∇²g_i
+```
+
+The solver asks for it with `σ = 1 / f_s` and `y = r ∘ λ`, and uses `diag( s ) W diag( s )` in the scaled unknowns.
+Only its lower triangle is read.
+
+## 2. The sparse SQP's step
+
+Each iteration solves the quadratic programme
+
+```
+(6)  min_p  ∇f̂ᵀ p + ½ pᵀ ( W + δ I ) p   subject to   Ĵ p = −c,   l̂ − ẑ ≤ p ≤ û − ẑ
+```
+
+with `δ = max( δ_w, δ_t )`, the inertia correction (8) or the trust region's regularisation (11), whichever is larger.
+
+**The KKT system.** The equality-constrained step and every step of the bounds' interior point solve
+
+```
+(7)  [ W + Σ + δ I   Ĵᵀ ] [ p ]     [ −∇f̂ ]
+     [ Ĵ             0  ] [ λ ]  =  [ −c   ]
+```
+
+by a sparse LDLᵀ factor without pivoting (Eigen's `SimplicialLDLT`, the approximate minimum degree ordering), with Σ
+diagonal (0 for the equality-constrained step; the bounds' terms in (9) and (10)). Inside the factor, Ĵ's rows are
+equilibrated by their largest entries, and static regularisations `+δ_s` on the first block and `−δ_s` on the second
+(`δ_s = 10^-8`) make the matrix quasi-definite where W is positive definite, which keeps a factor without pivoting
+stable (Gill, Saunders and Shinnerl 1996); iterative refinement against the matrix without them takes them out of the
+answer. One iteration factors the same matrix many times with other values on the diagonal alone (the inertia
+correction, the trust region's retries, the interior point's iterations), so the ordering and the elimination tree are
+computed once a system, and each factor after that is the numeric one alone.
+
+**The inertia correction** (IPOPT's rule, Wächter and Biegler 2006, with a faster way down):
+
+```
+(8)  δ_w = 0 where the factor's inertia is ( n, m, 0 ) (W positive definite on Ĵ's null space); else from 10^-4
+     (the first time) or a third of the last, multiplied by 100 (the first time) or by 8 until it is; where that first
+     trial is already right, divided by ten while the factor stays right
+```
+
+Dividing a third at a time took about ten iterations to come down after a spike, the steps meanwhile held short by a
+correction far larger than the Hessian needed; a factor costs little against an evaluation of the Hessian.
+
+**The bounds.** Where the equality-constrained step (Σ = 0) lies within the bounds, it is the answer of (6). Else the
+bounds the last QP's answer held are tried first:
+
+```
+(9)  the QP (6) with the bounds H of the last answer held (p_j on its bound for j ∈ H) and the others free:
+     p = b + q, b the held bounds' values (0 elsewhere), Σ large on H (10^10 the gradient's size) so that q_H = 0;
+     the held bounds' multipliers from the stationarity's rows of H; one factor
+```
+
+This is the QP's answer where the factor's inertia is right (W + δI positive definite on the directions H and Ĵ leave
+free), the free unknowns are within their bounds, and the held bounds' multipliers have their sign (4). Near a solution
+the active set changes little from one QP to the next, and the answer's multipliers are exact.
+
+Else the bounds' primal-dual interior point solves (6):
+
+```
+(10) Σ = ν_l / s_l + ν_u / s_u,   s_l = p − ( l̂ − ẑ ),   s_u = ( û − ẑ ) − p   (the slacks; 1 where a bound is
+     infinite, with its multiplier 0); Mehrotra's predictor and corrector, the corrector centred by ( μ_aff / μ )³,
+     one factor an iteration; started from the equality-constrained step pushed inside the bounds, centred: every
+     bound's multiplier μ_start / s, μ_start = 0.1; ended at μ ≤ 10^-10 with the residuals below 10^-10 ( 1 + the
+     gradient's or the constraints' size ), or at its active set: where the bounds the iterate holds (a slack below
+     its multiplier) are those of the iteration before and a set not tried yet, (9) on them, and its answer where
+     that is the QP's
+```
+
+The interior point's own regularisation starts at a floor: 0, or the trust region's (11) on a retry at a point that does
+not meet the constraints once a restoration (16) has failed. It raises it by the rule (8) where a factor with Σ has the
+wrong inertia (W needs to be positive definite only on the directions the active bounds leave free, which Σ's large
+entries close). The bounds its answer holds are kept for the next QP's (9). The floor was measured three other ways:
+from 0 always, raising the trust region did not shorten a step with active bounds or slacks, and such iterations
+stalled; from the trust region's on every retry, the end games of feasible points were lost (a full step refused in the
+rounding of f̂ raised the trust region, the next steps shrank to 10^-10, and the short-step test of (17) never passed:
+CUTEst's HOLMES and NONDIANE); from it on every attempt, CUTEst's HS106 was lost. Floored from the first stall on, the
+shorter steps were taken where a restoration would have done better.
+
+The centred start matters: with every multiplier started at 1, slacks from 10^-2 (the start pushed inside) to 10^10 (far
+bounds) give μ an average of 10^10, the corrector asks the near bounds for multipliers of `μ / s`, 10^12, and the steps
+stay at 10^-12 for many iterations (CUTEst's CMPC1 never converged). The end at the active set takes a third of the
+factors away.
+
+## 3. The globalisation
+
+**The trust region by regularisation.** A step that is long along a direction of small curvature (an exact Newton
+step can be) is turned and shortened by adding δ_t I to W, as in Levenberg and Marquardt's method:
+
+```
+(11) δ_t = β at the start, β = max( ‖ ∇f̂ ‖_∞, 10^-4 ) the objective's scaled gradient's size, so that the first
+     steps are about a scale long (0 on a warm start (18)); where the line search refuses the step, δ_t ← 10 δ_t (from
+     0: β) and the step is computed again, up to δ_t = 10^12 β, the trust region's limit; after a full step
+     δ_t ← δ_t / 10 (0 below 10^-3 β)
+```
+
+The line search halves the step at most twice while the regularisation still shortens it (the step at least halved
+from the last attempt); where it no longer does (a step the linearised constraints ask for), it backtracks in full
+(`max_halvings`, 30). The factor is ten at each level: raising it to at least a given size skipped levels, and the steps
+then alternated between two lengths ten times apart. (Rules by the ratio of the merit's fall to the model's were
+measured and took more iterations: near feasibility the fall is below its rounding.)
+
+**The filter line search** (Wächter and Biegler 2005; 2006, section 2.3) on the pair ( θ, f̂ ), `θ = ‖ c ‖₁` the
+violation of the scaled constraints. The step from `z_k`, with `D = ∇f̂ᵀ p`, is tried at α = 1, ½, ¼, …:
+
+```
+(12) a trial point ( θ, f̂ ) is acceptable where θ < θ_max and no pair of the filter dominates it (θ ≥ θ_j and
+     f̂ ≥ f̂_j); where z_k is nearly feasible and the step descends enough (the switching condition
+         θ_k ≤ θ_min,   D < 0,   α ( −D )^s_φ > δ θ_k^s_θ ),
+     it is taken for the objective on f̂'s Armijo condition, f̂ ≤ f̂_k + η_φ α D, and the filter stays as it was;
+     else it is taken for the violation where θ ≤ ( 1 − γ_θ ) θ_k (θ_k > 0) or f̂ ≤ f̂_k − γ_φ θ_k, and the filter
+     gains the pair ( ( 1 − γ_θ ) θ_k, f̂_k − γ_φ θ_k ) (the pairs it dominates go);
+     α ≥ α_min = γ_α min( γ_θ, γ_φ θ_k / ( −D ), [ θ_k ≤ θ_min: ] δ θ_k^s_θ / ( −D )^s_φ ),
+     γ_θ = 10^-5, γ_φ = 10^-8, δ = 1, s_θ = 1.1, s_φ = 2.3, η_φ = 10^-8, γ_α = 0.05 (the publication's)
+(13) θ_max = max( 2 θ_least, 10^-2 ),  θ_least the least violation the iterations have reached (the start's at first;
+     θ_max never rises);   θ_min = 10^-4 max( 1, θ_0 )
+```
+
+At a feasible point (θ_k = 0) only a fall of f̂ counts: the interior point may take a step that does not descend on f̂,
+and the pair ( 0, f̂_k ) it would leave in the filter would refuse every later point. θ_max departs from the
+publication's `10^4 max( 1, θ_0 )`: that let trajectory problems raise their violation twentyfold in a few steps for a
+few per cent of the objective, at points whose multipliers took the inertia correction to 10^8, after which the steps
+crawled. Twice the least violation alone still let a step from a nearly feasible point take it from 2·10^-6 to 0.17;
+the floor 10^-2 keeps the room a step near feasibility needs (10^-4 made CUTEst's HS93 crawl).
+
+**The second-order corrections**, after the full step is refused (IPOPT's, up to four):
+
+```
+(14) q_k = −Ĵ⁺ c( z_k ),  z_{k+1} = z_k + q_k   from the trial point z_0 = ẑ + p: Newton steps on the constraints by the
+     step's KKT factor (7) (its minimum-norm solve), the bounds the QP's answer holds kept by Σ large on them (q = 0
+     there), the others kept within their bounds; while each cuts ‖ c ‖₁ by 1 % at least; the first point the filter
+     takes (judged as the full step), or none
+```
+
+One correction leaves a long step's violation second order in its own length; along a direction where the
+constraints' curvatures cancel in the Lagrangian it cut the violation tenfold where the filter needed a thousandfold.
+Holding the QP's bounds matters near a bang-bang solution: corrections spread over every unknown lifted hundreds of
+controls off the bounds the QP held, broke the constraints and left the point below the optimum (CUTEst's READING3).
+
+**The projection**, where the corrections fail too and the point's violation is below a hundredth of the trial's (the
+trial's violation then the constraints' curvature along the step):
+
+```
+(15) up to three Gauss–Newton steps back onto the constraints from the trial point, each the least-norm correction by
+     the Jacobian at its own point, the QP's held bounds kept as in (14), while each halves the violation; the first
+     point the filter takes (judged as the full step), or none
+```
+
+Along a long step of strongly curved constraints the step's own corrections (14), by the Jacobian where the step
+starts, cut the violation by a third each (from 0.063 to 0.013 in four, on a low-thrust transfer); a fresh Jacobian cuts
+it quadratically (from 8.3·10^-3 to 2.3·10^-5 in one). Only near feasibility: far from it, a least-norm projection
+ignores the objective.
+
+**The feasibility restoration**, where the trust region (11) reaches its limit at a point that does not meet the
+constraints (Wächter and Biegler 2006, section 3.3): the same SQP, from the point x_r where the iterations stalled, on
+the elastic problem
+
+```
+(16) min_{x, v, w}  Σ_i r_i ( v_i + w_i ) + ζ/2 ‖ ( x − x_r ) / s ‖²   s.t.   g( x ) − v + w = t,   v, w ≥ 0,
+     l ≤ x ≤ u;   ζ = 10^-3
+```
+
+with the Hessian of its Lagrangian by Gauss and Newton (the proximity's alone): every direction of x is free in the
+elastic problem (v and w take up any change), so the exact Hessian's curvature, indefinite, would have to be made
+positive on all of x, and the inertia correction doing so held CUTEst's HS97 at steps of 10^-4 of a scale; on the
+stalls of CUTEst's problems this form solved 13 where the exact one solved 10, with a third of the time-outs. Its
+linearisation is always consistent, and it starts feasible (v and w the start's violations). The sum is the violation
+θ the main iterations' filter counts. The restoration's own violation is held below a tenth of θ at the stall: above
+it the elastic constraints no longer hold the violation its objective counts, and with the ceiling (13) alone its
+iterations, whose Hessian has none of the constraints' curvature, let those constraints reach 10^7 tolerances and
+stalled. It returns as soon as its point is acceptable to the main iterations' filter (which first gains the stall's
+pair) and lowers θ by a tenth (IPOPT's rule; run to its own convergence, it solved one CUTEst problem fewer); the
+main iterations then start afresh from it (its Jacobian, its Hessian with the least-squares multipliers, δ_t = β as at
+the start). Where it converges without that (a stationary point of the violation), the solve stops as `Infeasible`.
+Where the first restoration fails, the iterations go on from the stall instead, the trust region from its start β (from
+the stall's own, one CUTEst problem fewer was solved) and the interior point (10) floored by it on retries at points
+that do not meet the constraints; where a later one fails, they stop. The
+restoration itself neither restores nor falls back.
+
+## 4. Convergence and the end
+
+```
+(17) converged:  every constraint met ( | g_i − t_i | ≤ τ_i ), and either
+       the stationarity ‖ ∇f̂ + Ĵᵀ λ − ν ‖_∞ ≤ ε_opt max( ‖ ∇f̂ ‖_∞, 10^-12 ) with the QP's multipliers
+       (`optimality`, 10^-6), or a step of at most `step_tolerance` (10^-9 scales) where neither regularisation is on
+```
+
+A short step counts only where the inertia correction alone shortened it: the trust region makes steps short far from
+an optimum. At every new point, before its Hessian is evaluated, the test runs with the least-squares multipliers
+(min ‖ ∇f̂ + Ĵᵀ λ ‖, by the KKT system (7) with W = I; no bound's multiplier, so a point held by a bound is left to the
+QP's): a point that meets the constraints and is stationary with them is done without its Hessian. The option
+`negligible` (0, off, by default) also ends a solve at a point that meets the constraints where the step's predicted
+change of the objective is below that share of it: for problems whose evaluations cannot resolve more.
+
+**The warm start** (the option `warm`), for a start that is a neighbouring problem's solution:
+
+```
+(18) the trust region starts open, and the start's Hessian is kept while the steps are taken in full and the
+     stationarity falls at least twofold an iteration
+```
+
+**Why a solve stops** (`SqpStop`): `Converged` (17); `Iterations` (the option `max_iterations`, 200); `Stalled` (no
+step acceptable at a point that meets the constraints); `Infeasible` (16); `Feasible`, the fallback's below. An
+evaluation refused at the start, or a KKT system without a factor of the right inertia, is an error in place of a
+result.
+
+**The feasibility fallback** (the option `fallback`, on by default): a solve once feasible never ends worse than its
+best feasible point. Where the iterations end without converging, an answer that meets the constraints stays, as
+`Feasible` (CUTEst's MPC QPs stall at their optima, where the keeping iterations would only spend time). Else the answer
+is replaced by that of feasibility-keeping iterations started from the best feasible point the iterations met (the least
+objective among the points meeting every constraint), or, where they met none, from a feasible point sought from the
+start alone, the objective ignored:
+
+```
+(19) min_x  ½ ‖ ( g( x ) − t ) / τ ‖²   within the bounds,   by the SQP with the Gauss–Newton Hessian Jᵀ D² J,
+     D = diag( 1 / τ )
+```
+
+The feasibility-keeping iterations take the QP's step (6) (the Hessian at the QP's last multipliers, the inertia
+correction alone), test (17) with its multipliers, then try the step's points
+
+```
+(20) z + α p,  α = 1, ½, ¼, …, each corrected back onto the constraints (least-norm Gauss–Newton corrections from
+     fresh Jacobians, the QP's held bounds kept, up to eight while each halves the violation) and taken on
+     f̂ ≤ f̂_k + η α D alone
+```
+
+and end converged, or `Feasible` at their last point. Where no feasible point is found, the iterations' own answer
+stays. The search and the keeping iterations share one budget, the solve's iterations (at least 100), so that a
+fallback at most doubles a solve.
+
+## 5. The dense SQP
+
+For problems of tens of unknowns with first derivatives alone (`minimise`). In the unknowns (2), with the constraints
+scaled by their tolerances, `c = ( g − t ) / τ`, each iteration solves the QP (6) with W replaced by B and no δ, by
+`qp.hpp`; where the linearised constraints cannot be met within the bounds, its step is the one of least violation.
+
+```
+(21) B: the damped BFGS approximation of the Lagrangian's Hessian (Powell 1978), with the step s and the change y of
+     the Lagrangian's gradient; B_0 = β I, β the size of the objective's scaled gradient (at least 10^-4), so that a
+     first step in the constraints' null space is about one scale; reset to B_0 where an update leaves it without a
+     Cholesky factor
+(22) the l1 merit  φ( z ) = f̂( z ) + μ ‖ c( z ) ‖₁,  α halved from 1 until  φ( z + α p ) ≤ φ( z ) + η α D,
+     D = ∇f̂ᵀ p + μ ( ‖ c + Ĵ p ‖₁ − ‖ c ‖₁ ),  η = 10^-4;  μ raised (never lowered in a solve) to at least twice the
+     largest multiplier and so that D < 0; one second-order correction (the least-norm step back onto the
+     constraints) where the full step is refused
+```
+
+It converges by (17) with the stationarity `‖ B p ‖_∞ = ‖ ∇f̂ + Ĵᵀ λ − ν ‖_∞`.
+
+**The dense QP** (`qp.hpp`): `min gᵀ p + ½ pᵀ H p` subject to `A p = b`, `lo ≤ p ≤ hi`, H positive definite
+(semi-definite where the constraints and bounds leave no direction in which it is singular), by a primal active-set
+method on the bounds. It starts at the point of least violation, `min ‖ A p − b ‖²` within the bounds (the same method
+with `H = Aᵀ A` and no equality constraints); where `A p = b` cannot be met within the bounds, that point is the answer
+(`feasible` false). Each iteration solves the problem on the free unknowns with the equality constraints by a complete
+orthogonal decomposition of its KKT matrix (the minimum-norm solution where the constraints are dependent), then moves
+to the first bound in the way (added to the working set) or, at the working set's minimiser, releases the bound whose
+multiplier has the wrong sign. No step is judged small: with the constraints scaled by tight tolerances, a step of
+10^-16 may be the one that meets them. Its answer satisfies
+
+```
+(23) H p + g + Aᵀ λ − ν = 0,   ν_j ≥ 0 at a lower bound,   ν_j ≤ 0 at an upper one,   ν_j = 0 where free
+```
+
+## 6. The dense solver
+
+For equations alone (`dense_solver.hpp`):
+
+```
+(24) find z with  g( z ) = t,   n unknowns, m constraints;   J = ∂g/∂z,  ρ = g( z ) − t
+(25) n = m:  Newton                  z ← z − J⁻¹ ρ
+(26) n > m:  least norm              z ← z_0 + V⁻¹ Jᵀ ( J V⁻¹ Jᵀ )⁻¹ ( t − g − J ( z_0 − z ) )
+(27) n < m:  weighted least squares  z ← z − ( Jᵀ S J )⁻¹ Jᵀ S ρ,   S = diag( 1 / τ² )
+```
+
+V is diagonal (the options' weights, 1 by default) and z_0 the options' reference (0 by default), so that (26) with the
+defaults is the point of least sum of squares on the linearised constraints. A step is halved while the violation
+`Σ ( ρ_i / τ_i )²` does not fall; least norm also accepts a step that keeps every constraint met, since it moves along
+them towards z_0. Converged: Newton where every constraint is met; least norm where, besides, its full step is below
+`stationary` in scales; least squares where its step is that small, met or not (the residuals then say how far the
+constraints cannot be met).
+
+## 7. The Lagrangian's Hessian
+
+The sparse SQP needs W (5). A problem gives it exactly (by hand, or by dual numbers: `sparse_by_ad` in `ad.hpp` makes
+the whole sparse problem from two functions generic over the scalar type), or LUNOPT computes it from first
+derivatives, by differences or by quasi-Newton updates (the Python layer's `method`: `"exact"`, `"differences"`,
+`"quasi-newton"`; `"auto"` is the exact Hessian where the problem has one, else differences; `"bfgs"` is the dense SQP
+of section 5).
+
+**By differences** (`differences.hpp`, `with_hessian_by_differences`), for a problem with exact first derivatives:
+
+```
+(D1) ∇L( z ) = σ ∇f( z ) + J( z )ᵀ y
+```
+
+changes along a step h e_j by h times W's column j, to first order in h; along a sum of such steps, by the sum of their
+columns, from which an entry W_ij can be read in row i where no other column of the sum has an entry in that row. So
+the unknowns are grouped, and a group costs one objective and one Jacobian however many unknowns it holds: for a
+collocation's or a multiple shooting's banded blocks, about the width of a block's band. The grouping is Powell and
+Toint's direct symmetric estimate (1979): the unknowns taken in turn, the densest first, and an entry `W_ij = W_ji`
+read only in the column of i and j taken first,
+
+```
+(D2) R_j = { i : P_ij ≠ 0, i not taken before j };   j and k apart where no i ∈ R_j has P_ik ≠ 0, nor i ∈ R_k P_ij ≠ 0
+```
+
+so an unknown on which every other depends (a transfer's duration) takes a group of its own and leaves the others'
+groups as they were, where grouping the columns alone (Curtis, Powell and Reid 1974) would need a group for every
+unknown. The steps are central by default, `h_j = ε^(1/3) max( | z_j |, s_j )`, two gradients a group (about 10^-11 of
+the entries; forward ones, `ε^(1/2)`, one gradient a group and 10^-8, took ten times the iterations on some of CUTEst's
+optimal control problems); a forward step is turned back at an upper bound, and a side the problem refuses gives way to
+the other. The pattern P is the one given, or one from the first derivatives' structure:
+
+```
+(D3) P = the constraints' | J |ᵀ | J | with the objective's curvature on the diagonal
+```
+
+since a pattern from the objective's gradient is dense wherever it involves many unknowns (a quadrature of the controls
+over a path), while its curvature mostly lies where the constraints' does and on the diagonal (a path's quadrature, a
+final state, a duration). That assumption is checked: the first Hessian is tried by one more difference, along all the
+unknowns at once, against its product,
+
+```
+(D4) | d_i − ( W h )_i | ≤ 10^-3 max( | d_i |, ( |W| |h| )_i ) + 10^-6 ‖ d ‖_∞ + 64 ε ( | ∇L_i | at both points )
+```
+
+and where a row fails, the wider pattern's groups are taken from then on.
+
+**By quasi-Newton updates** (`quasi_newton.hpp`, `with_hessian_by_updates`), for problems whose evaluations are dear (a
+propagation each, as in single and multiple shooting), where differences cost a gradient and a Jacobian a group at
+every iteration and the updates cost none. Each function, the objective and every constraint, is an element of its own
+(Griewank and Toint's partitioned updating, 1982), its Hessian B_e a dense matrix over the unknowns its derivatives
+involve, updated by the symmetric rank-one formula on its own gradient's change:
+
+```
+(Q1) s = ( z⁺ − z )_e,   ρ = ( ∇g_e( z⁺ ) − ∇g_e( z ) )_e − B_e s,   B_e ← B_e + ρ ρᵀ / ( ρᵀ s ),
+     skipped where | ρᵀ s | < 10^-8 ‖ ρ ‖ ‖ s ‖
+(Q2) W = σ B_f + Σ_i y_i B_i
+```
+
+Rank one, not BFGS: a constraint's curvature has either sign, and the solver corrects the inertia of the whole (8) as it
+does an exact Hessian's. An element learns its own function's curvature whatever the multipliers, so W is right for any
+weights (the restoration's, the fallback's); a linear function's element stays zero, and on a quadratic function an
+element is exact once the steps span its unknowns. An element's unknowns are those its gradient ever had an entry at,
+grown where a new one appears. An element is dense up to `largest` unknowns (200). Beyond that, the objective (a
+quadrature over every control of a path, which rank-one updates would take as many steps to learn) is the one function
+that can be evaluated alone, and its Hessian is taken by differences of its own gradient at every new point, on (D2)'s
+groups of its pattern (the one given, or (D3)'s diagonal form, checked by (D4) at its first Hessian and widened where it
+fails). A constraint beyond `largest` keeps its diagonal alone, by the least change that meets the secant condition
+along s (Zhu, Nazareth and Wolkowicz 1999):
+
+```
+(Q3) D ← D + ( sᵀ y − sᵀ D s ) / ( Σ_j s_j⁴ ) diag( s_j² )
+```
+
+The elements start at zero (the default), or at their functions' Hessians by one round of differences at the first
+point, on the groups (D2) of a pattern.
+
+## 8. An optimum's parametric sensitivity
+
+`sensitivity.hpp`, after Fiacco (1983) and Büskens and Maurer (2001). At a converged answer z* with multipliers λ and ν
+(4), the derivatives of the answer, its multipliers and its objective with respect to the problem's parameters q come
+from the KKT system on the active set: the held unknowns H on their bounds (`dz_H / dq` the bounds' own partials, 0
+where the bounds do not depend on q), the free unknowns F and the multipliers from
+
+```
+(S1) [ W_FF  J_Fᵀ ] [ dz_F / dq ]       [ d( ∇L )_F / dq + W_FH dz_H / dq ]
+     [ J_F   0    ] [ dλ / dq   ]  = −  [ dc / dq + J_H dz_H / dq         ]
+```
+
+one factor for every parameter, and the held bounds' multipliers' from the stationarity's held rows,
+
+```
+(S2) dν_H / dq = W_H dz / dq + J_Hᵀ dλ / dq + d( ∇L )_H / dq
+```
+
+The objective's first derivative needs no solve (the envelope theorem), and its second follows from the first-order
+solution:
+
+```
+(S3) df* / dq = dL / dq = ∂f / ∂q + λᵀ ∂c / ∂q + ν_Hᵀ db_H / dq
+(S4) d²f* / dq² = d²L / dq² + ( d( ∇L ) / dq )ᵀ dz / dq + ( dc / dq )ᵀ dλ / dq + ( db_H / dq )ᵀ dν_H / dq
+```
+
+with b_H the held bounds (taken linear in q). The linear map holds while the active set does:
+
+```
+(S5) along +e_k and −e_k, the step to the first free unknown that reaches a bound ( z_i + t dz_i / dq_k ) or the first
+     held bound whose multiplier reaches zero ( ν_i + t dν_i / dq_k ): that parameter's range either way, with the
+     unknown that limits it (a bound that moves with q, relative to it)
+(S6) a weakly active bound (held, its multiplier within `weak` of the gradient's size of zero) leaves the active set at
+     once one way: there the derivatives are one-sided, found along each direction by holding or releasing the weak
+     bounds alone until the signs agree, and the range along a direction is that direction's active set's
+```
+
+W is the Lagrangian's Hessian at the answer: exact or by differences, never a quasi-Newton one, which is right along
+the steps taken only. The parameters' partials are the user's, or by central differences of the problem made at
+`q ± h` (`partials_by_differences`). The system is scaled by the unknowns' scales and the Jacobian's rows' largest
+entries, solved by a sparse LU (Eigen's `SparseLU` with the COLAMD ordering) and refined once.
+
+## 9. The diagnosis and the report
+
+**The diagnosis** (`sqp_diagnosis.hpp`) says what holds an optimisation back, at a point and multipliers (a result's;
+where those are not finite, the least-squares ones, `( J Jᵀ ) λ = −J ∇f`):
+
+```
+(28) each constraint's violation ( g_i − t_i ) / τ_i (met where its size is at most 1) and its price | λ_i | τ_i, the
+     objective's change were its target moved by its tolerance ( df* / dt_i = −λ_i );
+     each unknown's stationarity residual ( ∇f + Jᵀ λ − ν )_j s_j / ‖ ∇f ∘ s ‖_∞, and the bound it is held at with the
+     bound's multiplier;
+     the rank of J with its rows equilibrated, by a rank-revealing sparse QR of its transpose (COLAMD, pivot threshold
+     10^-10): the constraints beyond the rank in the pivots' order are dependent;
+     the unknowns neither a constraint nor the objective depends on;
+     each family (a name without its indices: phase[1].simpson[3][2] → phase.simpson) in brief: its count, its worst
+     violation, its highest price, its largest residual
+```
+
+The priced constraints are the prohibitive ones; a solve that stops shows its violated families.
+
+**The report** (`SqpIteration`, `sqp_heading`, `sqp_line`): one line an iteration, as IPOPT's and WORHP's logs give
+them. The point's objective, its infeasibility (the largest violation over its tolerance), its stationarity (17); the
+step from it: its length in scales, the share the line search took (1 the full step, 0 none: the last row), how the
+filter took it (IPOPT's letters: `f` for the objective, `h` for the violation), the KKT system's regularisation (the
+larger of (8) and (11)), whether the Hessian was evaluated anew, the evaluations so far and the seconds since the
+start. A restoration's iterations are marked.
+
+## References
+
+- Büskens, Maurer, "Sensitivity analysis and real-time optimization of parametric nonlinear programming problems", in
+  Grötschel, Krumke, Rambau (eds.), Online Optimization of Large Scale Systems, Springer (2001).
+- Büskens, Wassel, "The ESA NLP solver WORHP", in Fasano, Pintér (eds.), Modeling and Optimization in Space
+  Engineering, Springer Optimization and Its Applications 73 (2013).
+- Curtis, Powell, Reid, "On the estimation of sparse Jacobian matrices", Journal of the Institute of Mathematics and
+  its Applications 13 (1974).
+- Fiacco, Introduction to Sensitivity and Stability Analysis in Nonlinear Programming, Academic Press (1983).
+- Fletcher, Leyffer, "Nonlinear programming without a penalty function", Mathematical Programming 91 (2002).
+- Gill, Saunders, Shinnerl, "On the stability of Cholesky factorization for symmetric quasidefinite systems", SIAM
+  Journal on Matrix Analysis and Applications 17 (1996).
+- Griewank, Toint, "Partitioned variable metric updates for large structured optimization problems", Numerische
+  Mathematik 39 (1982).
+- Levenberg, "A method for the solution of certain non-linear problems in least squares", Quarterly of Applied
+  Mathematics 2 (1944); Marquardt, "An algorithm for least-squares estimation of nonlinear parameters", Journal of the
+  Society for Industrial and Applied Mathematics 11 (1963).
+- Mehrotra, "On the implementation of a primal-dual interior point method", SIAM Journal on Optimization 2 (1992).
+- Nocedal, Wright, Numerical Optimization, second edition, Springer (2006).
+- Powell, "A fast algorithm for nonlinearly constrained optimization calculations", in Watson (ed.), Numerical
+  Analysis, Lecture Notes in Mathematics 630, Springer (1978).
+- Powell, Toint, "On the estimation of sparse Hessian matrices", SIAM Journal on Numerical Analysis 16 (1979).
+- Wächter, Biegler, "Line search filter methods for nonlinear programming: motivation and global convergence", SIAM
+  Journal on Optimization 16 (2005); "On the implementation of an interior-point filter line-search algorithm for
+  large-scale nonlinear programming", Mathematical Programming 106 (2006).
+- Zhu, Nazareth, Wolkowicz, "The quasi-Cauchy relation and diagonal updating", SIAM Journal on Optimization 9 (1999).

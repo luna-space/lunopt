@@ -1,0 +1,125 @@
+{
+  "version": 8,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 30,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "LUNOPT_WERROR": "ON",
+        "CMAKE_CXX_COMPILER_LAUNCHER": "ccache"
+      }
+    },
+    {
+      "name": "gcc",
+      "displayName": "GCC 16, debug",
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/gcc16.cmake"
+    },
+    {
+      "name": "gate",
+      "inherits": "gcc",
+      "displayName": "The gate's build: GCC at -O2 -g with assertions (NDEBUG not defined)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g",
+        "LUNOPT_PYTHON": "ON",
+        "Python_EXECUTABLE": "${sourceDir}/.venv-python/bin/python"
+      }
+    },
+    {
+      "name": "bench",
+      "inherits": "gcc",
+      "displayName": "The benchmarks' driver: GCC at -O3, no assertions, no tests (docs/benchmarks.md)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+        "LUNOPT_WERROR": "OFF",
+        "LUNOPT_BUILD_TESTS": "OFF",
+        "LUNOPT_BUILD_BENCH": "ON"
+      }
+    },
+    {
+      "name": "clang",
+      "displayName": "Clang 22, debug",
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/clang22.cmake",
+      "cacheVariables": {
+        "CMAKE_EXE_LINKER_FLAGS": "-fuse-ld=mold",
+        "LUNOPT_PYTHON": "ON",
+        "Python_EXECUTABLE": "${sourceDir}/.venv-python/bin/python"
+      }
+    },
+    {
+      "name": "asan",
+      "displayName": "Clang 22, AddressSanitizer + UndefinedBehaviorSanitizer",
+      "inherits": "clang",
+      "cacheVariables": {
+        "LUNOPT_SANITIZE": "address,undefined",
+        "LUNOPT_PYTHON": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "gcc",
+      "configurePreset": "gcc"
+    },
+    {
+      "name": "gate",
+      "configurePreset": "gate"
+    },
+    {
+      "name": "clang",
+      "configurePreset": "clang"
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan"
+    },
+    {
+      "name": "bench",
+      "configurePreset": "bench"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "jobs": 12
+      }
+    },
+    {
+      "name": "gcc",
+      "inherits": "base",
+      "configurePreset": "gcc"
+    },
+    {
+      "name": "gate",
+      "inherits": "base",
+      "configurePreset": "gate"
+    },
+    {
+      "name": "clang",
+      "inherits": "base",
+      "configurePreset": "clang"
+    },
+    {
+      "name": "asan",
+      "inherits": "base",
+      "configurePreset": "asan"
+    }
+  ]
+}

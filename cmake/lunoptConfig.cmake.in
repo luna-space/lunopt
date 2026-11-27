@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was
+# not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# LUNOPT's CMake package: find_package( lunopt ) gives the target lunopt::lunopt (header-only, C++23), which needs
+# Eigen 5's Eigen3::Eigen.
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Eigen3 5 CONFIG)
+
+include("${CMAKE_CURRENT_LIST_DIR}/lunoptTargets.cmake")
+check_required_components(lunopt)

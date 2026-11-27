@@ -1,0 +1,8 @@
+build/
+.cache/
+CMakeUserPresets.json
+compile_commands.json
+dist/
+__pycache__/
+.venv/
+.venv-python/

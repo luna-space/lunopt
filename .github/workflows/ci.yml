@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was
+# not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# The continuous integration, kept light on GitHub's hosted runners: GCC 16's build and its tests (C++ and Python, the
+# gate preset), clang-format and the licence notices. Clang, the sanitizers and clang-tidy are tools/check.sh's, run
+# before each commit (CONTRIBUTING.md); the benchmarks are never run here.
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gcc:
+    runs-on: ubuntu-24.04
+    container: ubuntu:26.04
+    timeout-minutes: 45
+    steps:
+      - name: The tools (Ubuntu 26.04's GCC 16, CMake, Ninja, ccache, clang-format 22)
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+            ca-certificates git g++-16 cmake ninja-build ccache clang-format-22 python3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+      - name: Python 3.12 with nanobind and pygmo (.venv-python, as the presets expect)
+        run: |
+          uv venv --python 3.12 .venv-python
+          uv pip install --python .venv-python/bin/python nanobind==3.1.0 pygmo
+      - name: Build and test (GCC 16)
+        run: bash tools/check.sh gate
+      - name: Format and licence notices
+        run: |
+          bash tools/check.sh format
+          bash tools/check.sh licence

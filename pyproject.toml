@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: MPL-2.0
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was
+# not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+# The Python package lunopt: scikit-build-core drives the CMake build of the nanobind module (LUNOPT_PYTHON on, the
+# tests off); the package's Python files are python/lunopt. The version is the CMake project's. Wheels by cibuildwheel
+# (.github/workflows/release.yml).
+[build-system]
+requires = ["scikit-build-core>=0.11,<1", "nanobind==3.1.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "lunopt"
+dynamic = ["version"]
+description = "LUNOPT, the Lightweight Unified Nonlinear OPTimiser: a sparse SQP for optimal control and trajectory optimisation"
+readme = "README.md"
+license = "MPL-2.0"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/*.txt"]
+authors = [{ name = "Luna Space Ltd.", email = "info@lunaspace.eu" }]
+requires-python = ">=3.12"
+dependencies = ["numpy>=1.26"]
+keywords = ["optimisation", "nonlinear programming", "SQP", "optimal control", "trajectory optimisation", "pygmo"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+
+[project.optional-dependencies]
+pygmo = ["pygmo>=2.19"]
+
+[project.urls]
+Homepage = "https://github.com/luna-space/lunopt"
+Source = "https://github.com/luna-space/lunopt"
+Changelog = "https://github.com/luna-space/lunopt/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/luna-space/lunopt/blob/main/docs/algorithm.md"
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.version = ">=3.30"
+cmake.build-type = "Release"
+build-dir = "build/wheel/{wheel_tag}"
+wheel.packages = ["python/lunopt"]
+# A module for each interpreter (nanobind, NB_STATIC), not the stable ABI.
+wheel.py-api = ""
+sdist.exclude = ["build/", "dist/", ".cache/", "bench/results/", "bench/reports/", ".venv/", ".venv-python/", "CLAUDE.md",
+                 "docs/internal/", "bench/internal/"]
+
+[tool.scikit-build.cmake.define]
+LUNOPT_PYTHON = "ON"
+LUNOPT_BUILD_TESTS = "OFF"
+
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "CMakeLists.txt"
+regex = 'project\(lunopt\s+VERSION\s+(?P<value>\d+\.\d+\.\d+)'
+
+[tool.cibuildwheel]
+build = ["cp312-*", "cp313-*", "cp314-*"]
+skip = ["*-musllinux_*"]
+build-verbosity = 1
+test-command = "python -m unittest discover -s {project}/python/tests -v"
+test-requires = ["numpy"]
+
+[tool.cibuildwheel.linux]
+archs = ["x86_64"]

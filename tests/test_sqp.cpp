@@ -1,0 +1,1607 @@
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was
+// not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// The SQPs (sqp.hpp, sparse_sqp.hpp; docs/algorithm.md sections 1 to 5): the dense QP (qp.hpp; the form of (6), its
+// answer (23)) against the KKT system's closed form, with bounds that become active against hand solutions and with
+// targets the bounds make unreachable; the SQPs on Hock–Schittkowski problems with equality constraints and bounds
+// against their published optima.
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <expected>
+#include <format>
+#include <limits>
+#include <numeric>
+#include <print>
+#include <ranges>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include <Eigen/Core>
+#include <Eigen/LU>
+#include <Eigen/SparseCore>
+#include <catch2/catch_test_macros.hpp>
+
+#include "lunopt/ad.hpp"
+#include "lunopt/dense.hpp"
+#include "lunopt/derivative_check.hpp"
+#include "lunopt/differences.hpp"
+#include "lunopt/qp.hpp"
+#include "lunopt/quasi_newton.hpp"
+#include "lunopt/sensitivity.hpp"
+#include "lunopt/sparse.hpp"
+#include "lunopt/sparse_sqp.hpp"
+#include "lunopt/sqp.hpp"
+
+namespace pr = lunopt;
+using Eigen::MatrixXd;
+using Eigen::VectorXd;
+
+namespace
+{
+
+constexpr double inf = std::numeric_limits< double >::infinity();
+
+VectorXd vec( std::initializer_list< double > values )
+{
+    VectorXd out( static_cast< Eigen::Index >( values.size() ) );
+    Eigen::Index i = 0;
+    for ( const double v : values )
+    {
+        out[i++] = v;
+    }
+    return out;
+}
+
+// A Hock–Schittkowski problem: its unknowns with bounds, its equality constraints (all = 0), the objective, the
+// start and the published optimum; in the dense SQP's form (dense.hpp) and the sparse one's (sparse.hpp), from the
+// same functions.
+struct HsProblem
+{
+    std::string name;
+    pr::DenseProblem problem;
+    pr::Objective objective;
+    pr::SparseProblem sparse;
+    VectorXd start;
+    VectorXd optimum;
+    double f_optimum;
+    double tolerance; // the optimum's digits as published
+};
+
+std::vector< pr::Variable > unbounded( std::size_t n )
+{
+    return std::vector< pr::Variable >( n, pr::Variable{ .name = "x" } );
+}
+
+std::vector< pr::Variable > boxed( std::initializer_list< std::pair< double, double > > bounds )
+{
+    std::vector< pr::Variable > out;
+    for ( const auto& [lo, hi] : bounds )
+    {
+        out.push_back( pr::Variable{ .name = "x", .lower = lo, .upper = hi } );
+    }
+    return out;
+}
+
+// The constraints g and the objective f are generic over the scalar (double, AdScalar and its dual).
+struct HsData
+{
+    std::string name;
+    std::vector< pr::Variable > variables;
+    std::size_t m;
+    VectorXd start;
+    VectorXd optimum;
+    double f_optimum;
+    double tolerance;
+};
+
+template< class G, class F >
+HsProblem hs( HsData d, G g, F f )
+{
+    const std::vector< pr::Constraint > constraints(
+        d.m, pr::Constraint{ .name = "c", .target = 0.0, .tolerance = 1e-10 } );
+    return HsProblem{ .name = d.name,
+                      .problem = pr::DenseProblem{ .variables = d.variables,
+                                                   .constraints = constraints,
+                                                   .evaluate = pr::by_ad( g, d.m ) },
+                      .objective = pr::objective_by_ad( f ),
+                      .sparse = pr::sparse_by_ad( d.variables, constraints, g, f ),
+                      .start = std::move( d.start ),
+                      .optimum = std::move( d.optimum ),
+                      .f_optimum = d.f_optimum,
+                      .tolerance = d.tolerance };
+}
+
+std::vector< HsProblem > hock_schittkowski()
+{
+    std::vector< HsProblem > out;
+    // HS 6: min ( 1 - x1 )^2  s.t.  10 ( x2 - x1^2 ) = 0.
+    out.push_back( hs(
+        { .name = "HS 6",
+          .variables = unbounded( 2 ),
+          .m = 1,
+          .start = vec( { -1.2, 1.0 } ),
+          .optimum = vec( { 1.0, 1.0 } ),
+          .f_optimum = 0.0,
+          .tolerance = 1e-6 },
+        []( const auto& x ) { return std::vector{ 10.0 * ( x[1] - x[0] * x[0] ) }; },
+        []( const auto& x ) { return ( 1.0 - x[0] ) * ( 1.0 - x[0] ); } ) );
+    // HS 39: min -x1  s.t.  x2 - x1^3 - x3^2 = 0,  x1^2 - x2 - x4^2 = 0.
+    out.push_back( hs(
+        { .name = "HS 39",
+          .variables = unbounded( 4 ),
+          .m = 2,
+          .start = vec( { 2.0, 2.0, 2.0, 2.0 } ),
+          .optimum = vec( { 1.0, 1.0, 0.0, 0.0 } ),
+          .f_optimum = -1.0,
+          .tolerance = 1e-5 },
+        []( const auto& x )
+        { return std::vector{ x[1] - x[0] * x[0] * x[0] - x[2] * x[2], x[0] * x[0] - x[1] - x[3] * x[3] }; },
+        []( const auto& x ) { return -x[0]; } ) );
+    // HS 40: min -x1 x2 x3 x4  s.t.  x1^3 + x2^2 - 1 = 0,  x1^2 x4 - x3 = 0,  x4^2 - x2 = 0.
+    out.push_back( hs(
+        { .name = "HS 40",
+          .variables = unbounded( 4 ),
+          .m = 3,
+          .start = vec( { 0.8, 0.8, 0.8, 0.8 } ),
+          .optimum =
+              vec( { std::pow( 2.0, -1.0 / 3.0 ), std::pow( 2.0, -0.5 ), std::pow( 2.0, -11.0 / 12.0 ),
+                     std::pow( 2.0, -0.25 ) } ),
+          .f_optimum = -0.25,
+          .tolerance = 1e-6 },
+        []( const auto& x )
+        {
+            return std::vector{ x[0] * x[0] * x[0] + x[1] * x[1] - 1.0, x[0] * x[0] * x[3] - x[2], x[3] * x[3] - x[1] };
+        },
+        []( const auto& x ) { return -( x[0] * x[1] * x[2] * x[3] ); } ) );
+    // HS 41: min 2 - x1 x2 x3  s.t.  x1 + 2 x2 + 2 x3 - x4 = 0,  0 <= x1, x2, x3 <= 1,  0 <= x4 <= 2.
+    out.push_back( hs(
+        { .name = "HS 41",
+          .variables = boxed( { { 0.0, 1.0 }, { 0.0, 1.0 }, { 0.0, 1.0 }, { 0.0, 2.0 } } ),
+          .m = 1,
+          .start = vec( { 2.0, 2.0, 2.0, 2.0 } ),
+          .optimum = vec( { 2.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 2.0 } ),
+          .f_optimum = 52.0 / 27.0,
+          .tolerance = 1e-6 },
+        []( const auto& x ) { return std::vector{ x[0] + 2.0 * x[1] + 2.0 * x[2] - x[3] }; },
+        []( const auto& x ) { return 2.0 - x[0] * x[1] * x[2]; } ) );
+    // HS 48: min ( x1 - 1 )^2 + ( x2 - x3 )^2 + ( x4 - x5 )^2  s.t.  x1 + ... + x5 - 5 = 0,
+    // x3 - 2 ( x4 + x5 ) + 3 = 0.
+    out.push_back( hs(
+        { .name = "HS 48",
+          .variables = unbounded( 5 ),
+          .m = 2,
+          .start = vec( { 3.0, 5.0, -3.0, 2.0, -2.0 } ),
+          .optimum = vec( { 1.0, 1.0, 1.0, 1.0, 1.0 } ),
+          .f_optimum = 0.0,
+          .tolerance = 1e-6 },
+        []( const auto& x )
+        { return std::vector{ x[0] + x[1] + x[2] + x[3] + x[4] - 5.0, x[2] - 2.0 * ( x[3] + x[4] ) + 3.0 }; },
+        []( const auto& x )
+        {
+            return ( x[0] - 1.0 ) * ( x[0] - 1.0 ) + ( x[1] - x[2] ) * ( x[1] - x[2] ) +
+                   ( x[3] - x[4] ) * ( x[3] - x[4] );
+        } ) );
+    // HS 71 with a slack s >= 0 for its inequality: min x1 x4 ( x1 + x2 + x3 ) + x3  s.t.  x1 x2 x3 x4 - s - 25 = 0,
+    // x1^2 + x2^2 + x3^2 + x4^2 - 40 = 0,  1 <= x <= 5.
+    out.push_back( hs(
+        { .name = "HS 71",
+          .variables = boxed( { { 1.0, 5.0 }, { 1.0, 5.0 }, { 1.0, 5.0 }, { 1.0, 5.0 }, { 0.0, inf } } ),
+          .m = 2,
+          .start = vec( { 1.0, 5.0, 5.0, 1.0, 0.0 } ),
+          .optimum = vec( { 1.0, 4.7429994, 3.8211503, 1.3794082, 0.0 } ),
+          .f_optimum = 17.0140173,
+          .tolerance = 1e-6 },
+        []( const auto& x )
+        {
+            return std::vector{ x[0] * x[1] * x[2] * x[3] - x[4] - 25.0,
+                                x[0] * x[0] + x[1] * x[1] + x[2] * x[2] + x[3] * x[3] - 40.0 };
+        },
+        []( const auto& x ) { return x[0] * x[3] * ( x[0] + x[1] + x[2] ) + x[2]; } ) );
+    return out;
+}
+
+} // namespace
+
+TEST_CASE( "The QP (6): equality constraints alone against the KKT system", "[problem][qp]" )
+{
+    // A positive definite H of 6 unknowns, three equality constraints, no bounds.
+    MatrixXd r( 6, 6 );
+    for ( Eigen::Index i = 0; i < 6; ++i )
+    {
+        for ( Eigen::Index k = 0; k < 6; ++k )
+        {
+            r( i, k ) = std::sin( static_cast< double >( 3 * i * k + 7 * k + 1 ) );
+        }
+    }
+    const MatrixXd h = r.transpose() * r + MatrixXd::Identity( 6, 6 );
+    MatrixXd a( 3, 6 );
+    for ( Eigen::Index i = 0; i < 3; ++i )
+    {
+        for ( Eigen::Index k = 0; k < 6; ++k )
+        {
+            // The identity beside a small coupling: rank 3, well conditioned.
+            a( i, k ) = ( k == i ? 1.0 : 0.0 ) + 0.25 / static_cast< double >( i + k + 1 );
+        }
+    }
+    const VectorXd g = vec( { 1.0, -2.0, 0.5, 0.0, 3.0, -1.0 } );
+    const VectorXd b = vec( { 0.3, -0.7, 1.1 } );
+    const VectorXd lo = VectorXd::Constant( 6, -inf );
+    const VectorXd hi = VectorXd::Constant( 6, inf );
+    const pr::QpResult qp = pr::solve_qp( h, g, a, b, lo, hi );
+    MatrixXd kkt = MatrixXd::Zero( 9, 9 );
+    kkt.topLeftCorner( 6, 6 ) = h;
+    kkt.topRightCorner( 6, 3 ) = a.transpose();
+    kkt.bottomLeftCorner( 3, 6 ) = a;
+    VectorXd rhs( 9 );
+    rhs << -g, b;
+    const VectorXd x = kkt.fullPivLu().solve( rhs );
+    REQUIRE( qp.feasible );
+    REQUIRE( qp.converged );
+    CHECK( ( qp.p - x.head( 6 ) ).cwiseAbs().maxCoeff() < 1e-12 );
+    CHECK( ( qp.lambda - x.tail( 3 ) ).cwiseAbs().maxCoeff() < 1e-12 );
+    CHECK( qp.nu.cwiseAbs().maxCoeff() == 0.0 );
+}
+
+TEST_CASE( "The QP (6): bounds that become active, and targets out of reach", "[problem][qp]" )
+{
+    const MatrixXd h = MatrixXd::Identity( 2, 2 );
+    const VectorXd g = vec( { -2.0, 3.0 } ); // the unconstrained minimum at ( 2, -3 )
+    const VectorXd lo = vec( { -1.0, -1.0 } );
+    const VectorXd hi = vec( { 1.0, 1.0 } );
+    const MatrixXd none( 0, 2 );
+    const VectorXd zero( 0 );
+    // Bounds alone: the corner ( 1, -1 ), its multipliers p + g of the right signs.
+    const pr::QpResult corner = pr::solve_qp( h, g, none, zero, lo, hi );
+    CHECK( corner.p == vec( { 1.0, -1.0 } ) );
+    CHECK( corner.nu == vec( { -1.0, 2.0 } ) );
+    // With p1 + p2 = 0.5: by hand, p1 at its upper bound and p2 = -0.5, lambda = -2.5, nu1 = -3.5.
+    MatrixXd a( 1, 2 );
+    a << 1.0, 1.0;
+    const pr::QpResult on = pr::solve_qp( h, g, a, vec( { 0.5 } ), lo, hi );
+    REQUIRE( on.feasible );
+    CHECK( ( on.p - vec( { 1.0, -0.5 } ) ).cwiseAbs().maxCoeff() < 1e-14 );
+    CHECK( std::abs( on.lambda[0] + 2.5 ) < 1e-14 );
+    CHECK( std::abs( on.nu[0] + 3.5 ) < 1e-14 );
+    CHECK( on.nu[1] == 0.0 );
+    // p1 + p2 = 5 cannot be met within the bounds: the point of least violation, ( 1, 1 ), 3 short.
+    const pr::QpResult out_of_reach = pr::solve_qp( h, g, a, vec( { 5.0 } ), lo, hi );
+    CHECK_FALSE( out_of_reach.feasible );
+    CHECK( out_of_reach.p == vec( { 1.0, 1.0 } ) );
+    CHECK( std::abs( out_of_reach.violation - 3.0 ) < 1e-14 );
+}
+
+TEST_CASE( "The SQP on Hock–Schittkowski problems", "[problem][sqp]" )
+{
+    for ( const HsProblem& hs : hock_schittkowski() )
+    {
+        const auto r = pr::minimise( hs.problem, hs.objective, hs.start );
+        INFO( hs.name << ( r ? "" : r.error().message ) );
+        REQUIRE( r );
+        UNSCOPED_INFO(
+            hs.name << ": f " << r->f << ", " << r->iterations << " iterations, " << r->evaluations
+                    << " evaluations, stationarity " << r->stationarity );
+        CHECK( r->converged );
+        CHECK( r->met );
+        CHECK( r->within_bounds );
+        CHECK( ( r->z - hs.optimum ).cwiseAbs().maxCoeff() < hs.tolerance );
+        CHECK( std::abs( r->f - hs.f_optimum ) < 1e-6 * ( 1.0 + std::abs( hs.f_optimum ) ) );
+        CHECK( r->iterations < 100 );
+    }
+}
+
+namespace
+{
+
+// The Lagrangian's Hessian (5) of a sparse problem against central differences of its gradient
+// sigma grad f + J^T y; the largest difference relative to the largest entry.
+double hessian_error( const pr::SparseProblem& p, const VectorXd& z, double sigma, const VectorXd& y )
+{
+    const auto w = p.hessian( z, sigma, y );
+    REQUIRE( w );
+    const MatrixXd lower = MatrixXd( *w );
+    const MatrixXd full = MatrixXd( lower.selfadjointView< Eigen::Lower >() );
+    const auto gradient = [&]( const VectorXd& x )
+    {
+        const auto f = p.objective( x );
+        const auto e = p.derivatives( x );
+        REQUIRE( f );
+        REQUIRE( e );
+        return VectorXd{ sigma * f->gradient + e->jacobian.transpose() * y };
+    };
+    double worst = 0.0;
+    for ( Eigen::Index k = 0; k < z.size(); ++k )
+    {
+        const double h = 1e-6 * std::max( 1.0, std::abs( z[k] ) );
+        VectorXd plus = z;
+        VectorXd minus = z;
+        plus[k] += h;
+        minus[k] -= h;
+        const VectorXd column = ( gradient( plus ) - gradient( minus ) ) / ( 2.0 * h );
+        worst = std::max( worst, ( column - full.col( k ) ).cwiseAbs().maxCoeff() );
+    }
+    return worst / std::max( full.cwiseAbs().maxCoeff(), 1e-12 );
+}
+
+} // namespace
+
+TEST_CASE( "The sparse SQP on Hock–Schittkowski problems", "[problem][sqp][sparse]" )
+{
+    for ( const HsProblem& hs : hock_schittkowski() )
+    {
+        const VectorXd y = VectorXd::LinSpaced( static_cast< Eigen::Index >( hs.sparse.equations() ), 0.5, 1.5 );
+        CHECK( hessian_error( hs.sparse, hs.start, 0.7, y ) < 1e-6 );
+        const auto dense = pr::minimise( hs.problem, hs.objective, hs.start );
+        const auto r = pr::minimise_sparse( hs.sparse, hs.start );
+        INFO( hs.name << ( r ? "" : r.error().message ) );
+        REQUIRE( dense );
+        REQUIRE( r );
+        std::println(
+            "sparse SQP: {}: f {:.9f}, {} iterations (dense {}), {} evaluations (dense {}), stationarity {:.1e}",
+            hs.name, r->f, r->iterations, dense->iterations, r->evaluations, dense->evaluations, r->stationarity );
+        CHECK( r->converged );
+        CHECK( r->met );
+        CHECK( r->within_bounds );
+        CHECK( ( r->z - hs.optimum ).cwiseAbs().maxCoeff() < hs.tolerance );
+        CHECK( std::abs( r->f - hs.f_optimum ) < 1e-6 * ( 1.0 + std::abs( hs.f_optimum ) ) );
+        CHECK( r->iterations <= dense->iterations );
+    }
+}
+
+// The double integrator x'' = u from rest at 0 to rest at 1 in unit time, least int u^2 dt, by Hermite-Simpson on n
+// intervals. Unknowns: the states ( x, v ) at the points 1 ... 2n (midpoints odd), then u at the points 0 ... 2n;
+// constraints: per interval Simpson's and Hermite's defects of x and v, then x( 1 ) = 1, v( 1 ) = 0.
+namespace
+{
+
+struct DoubleIntegrator
+{
+    Eigen::Index n;
+    [[nodiscard]] static Eigen::Index x( Eigen::Index k ) { return 2 * ( k - 1 ); } // the state of point k >= 1
+    [[nodiscard]] Eigen::Index u( Eigen::Index k ) const { return 4 * n + k; }
+    [[nodiscard]] Eigen::Index unknowns() const { return 4 * n + 2 * n + 1; }
+    [[nodiscard]] Eigen::Index equations() const { return 4 * n + 2; }
+    [[nodiscard]] double h() const { return 1.0 / static_cast< double >( n ); }
+    // Simpson's weights of the points for int u^2.
+    [[nodiscard]] double weight( Eigen::Index k ) const
+    {
+        if ( k % 2 == 1 )
+        {
+            return 4.0 * h() / 6.0;
+        }
+        return ( k == 0 || k == 2 * n ) ? h() / 6.0 : 2.0 * h() / 6.0;
+    }
+
+    [[nodiscard]] pr::SparseProblem problem() const
+    {
+        const DoubleIntegrator d = *this;
+        pr::SparseProblem p{ .variables = std::vector< pr::Variable >(
+                                 static_cast< std::size_t >( unknowns() ), pr::Variable{ .name = "z" } ),
+                             .constraints = std::vector< pr::Constraint >(
+                                 static_cast< std::size_t >( equations() ),
+                                 pr::Constraint{ .name = "c", .target = 0.0, .tolerance = 1e-10 } ) };
+        p.objective = [d]( const VectorXd& z ) -> std::expected< pr::ObjectiveValue, lunopt::Error >
+        {
+            pr::ObjectiveValue out{ .f = 0.0, .gradient = VectorXd::Zero( z.size() ) };
+            for ( Eigen::Index k = 0; k <= 2 * d.n; ++k )
+            {
+                const double uk = z[d.u( k )];
+                out.f += d.weight( k ) * uk * uk;
+                out.gradient[d.u( k )] = 2.0 * d.weight( k ) * uk;
+            }
+            return out;
+        };
+        p.values = [d]( const VectorXd& z ) -> std::expected< VectorXd, lunopt::Error >
+        { return VectorXd{ d.jacobian() * z - d.offset() }; };
+        p.derivatives = [d]( const VectorXd& z ) -> std::expected< pr::SparseEvaluation, lunopt::Error >
+        {
+            const pr::SparseMatrix j = d.jacobian();
+            return pr::SparseEvaluation{ .g = j * z - d.offset(), .jacobian = j };
+        };
+        p.hessian = [d]( const VectorXd&, double sigma,
+                         const VectorXd& ) -> std::expected< pr::SparseMatrix, lunopt::Error >
+        {
+            pr::SparseMatrix w( d.unknowns(), d.unknowns() );
+            w.reserve( Eigen::VectorXi::Constant( d.unknowns(), 1 ) );
+            for ( Eigen::Index k = 0; k <= 2 * d.n; ++k )
+            {
+                w.insert( d.u( k ), d.u( k ) ) = 2.0 * sigma * d.weight( k );
+            }
+            w.makeCompressed();
+            return w;
+        };
+        return p;
+    }
+
+    // The constraints are linear: g = J z - offset (the start at rest at 0 adds nothing; the end's targets do).
+    [[nodiscard]] VectorXd offset() const
+    {
+        VectorXd out = VectorXd::Zero( equations() );
+        out[4 * n] = 1.0;
+        return out;
+    }
+
+    [[nodiscard]] pr::SparseMatrix jacobian() const
+    {
+        std::vector< Eigen::Triplet< double > > e;
+        const double hh = h();
+        // The state's component c (0: x, 1: v) of point k, or nothing at point 0 (fixed at rest).
+        const auto add_state = [&]( Eigen::Index row, Eigen::Index k, Eigen::Index c, double value )
+        {
+            if ( k > 0 )
+            {
+                e.emplace_back( row, x( k ) + c, value );
+            }
+        };
+        for ( Eigen::Index i = 0; i < n; ++i )
+        {
+            const Eigen::Index a = 2 * i;
+            const Eigen::Index mid = a + 1;
+            const Eigen::Index b = a + 2;
+            const Eigen::Index row = 4 * i;
+            // Simpson: x_b - x_a - h / 6 ( v_a + 4 v_mid + v_b ),  v_b - v_a - h / 6 ( u_a + 4 u_mid + u_b ).
+            add_state( row, b, 0, 1.0 );
+            add_state( row, a, 0, -1.0 );
+            add_state( row, a, 1, -hh / 6.0 );
+            add_state( row, mid, 1, -4.0 * hh / 6.0 );
+            add_state( row, b, 1, -hh / 6.0 );
+            add_state( row + 1, b, 1, 1.0 );
+            add_state( row + 1, a, 1, -1.0 );
+            e.emplace_back( row + 1, u( a ), -hh / 6.0 );
+            e.emplace_back( row + 1, u( mid ), -4.0 * hh / 6.0 );
+            e.emplace_back( row + 1, u( b ), -hh / 6.0 );
+            // Hermite: x_mid - ( x_a + x_b ) / 2 - h / 8 ( v_a - v_b ),  v_mid - ( v_a + v_b ) / 2 - h / 8 ( u_a - u_b
+            // ).
+            add_state( row + 2, mid, 0, 1.0 );
+            add_state( row + 2, a, 0, -0.5 );
+            add_state( row + 2, b, 0, -0.5 );
+            add_state( row + 2, a, 1, -hh / 8.0 );
+            add_state( row + 2, b, 1, hh / 8.0 );
+            add_state( row + 3, mid, 1, 1.0 );
+            add_state( row + 3, a, 1, -0.5 );
+            add_state( row + 3, b, 1, -0.5 );
+            e.emplace_back( row + 3, u( a ), -hh / 8.0 );
+            e.emplace_back( row + 3, u( b ), hh / 8.0 );
+        }
+        e.emplace_back( 4 * n, x( 2 * n ), 1.0 );
+        e.emplace_back( 4 * n + 1, x( 2 * n ) + 1, 1.0 );
+        // Every entry is distinct: inserted, not summed (setFromTriplets on a list the analyser takes as possibly
+        // empty is reported as an allocation of 0 bytes inside Eigen).
+        pr::SparseMatrix out( equations(), unknowns() );
+        out.reserve( Eigen::VectorXi::Constant( unknowns(), 8 ) );
+        for ( const auto& entry : e )
+        {
+            out.insert( entry.row(), entry.col() ) = entry.value();
+        }
+        out.makeCompressed();
+        return out;
+    }
+};
+
+} // namespace
+
+TEST_CASE( "The sparse SQP: the double integrator by Hermite–Simpson", "[problem][sqp][sparse]" )
+{
+    for ( const Eigen::Index n : { Eigen::Index{ 10 }, Eigen::Index{ 100 }, Eigen::Index{ 1000 } } )
+    {
+        const DoubleIntegrator d{ n };
+        const pr::SparseProblem p = d.problem();
+        const auto t0 = std::chrono::steady_clock::now();
+        // The trust region starts closed (11): a QP takes a few regularised steps before the exact one, so the
+        // optimality is asked to the rounding's level.
+        const auto r = pr::minimise_sparse( p, VectorXd::Zero( d.unknowns() ), { .optimality = 1e-12 } );
+        const double seconds = std::chrono::duration< double >( std::chrono::steady_clock::now() - t0 ).count();
+        INFO( n << ( r ? "" : r.error().message ) );
+        REQUIRE( r );
+        double u_error = 0.0;
+        for ( Eigen::Index k = 0; k <= 2 * n; ++k )
+        {
+            const double t = 0.5 * static_cast< double >( k ) / static_cast< double >( n );
+            u_error = std::max( u_error, std::abs( r->z[d.u( k )] - ( 6.0 - 12.0 * t ) ) );
+        }
+        std::println(
+            "double integrator: {:4} intervals, {:5} unknowns: cost {:.15f}, u within {:.2e}, {} iterations, {:.3f} s",
+            n, d.unknowns(), r->f, u_error, r->iterations, seconds );
+        CHECK( r->converged );
+        CHECK( r->met );
+        CHECK( std::abs( r->f - 12.0 ) < 1e-10 );
+        CHECK( u_error < 1e-9 );
+        CHECK( r->iterations <= 8 );
+    }
+}
+
+TEST_CASE( "The SQP: a wrong Jacobian is found before the solve", "[problem][sqp]" )
+{
+    const HsProblem hs40 = hock_schittkowski()[2];
+    pr::DenseProblem wrong = hs40.problem;
+    wrong.evaluate = [right =
+                          hs40.problem.evaluate]( const VectorXd& z ) -> std::expected< pr::Evaluation, lunopt::Error >
+    {
+        auto e = right( z );
+        if ( e )
+        {
+            e->jacobian( 1, 3 ) *= 1.01;
+        }
+        return e;
+    };
+    const auto good = pr::check_derivatives( hs40.problem, hs40.start ).value();
+    const auto bad = pr::check_derivatives( wrong, hs40.start ).value();
+    CHECK( good.passed() );
+    REQUIRE( bad.wrong.size() == 1 );
+    CHECK( bad.wrong[0].row == 1 );
+    CHECK( bad.wrong[0].column == 3 );
+}
+
+TEST_CASE( "The SQPs: why they stop, and what the sparse one counted", "[problem][sqp][sparse]" )
+{
+    const HsProblem hs71 = hock_schittkowski()[5];
+    REQUIRE( hs71.name == "HS 71" );
+    const auto dense = pr::minimise( hs71.problem, hs71.objective, hs71.start );
+    REQUIRE( dense );
+    CHECK( dense->stop == pr::SqpStop::Converged );
+    const auto r = pr::minimise_sparse( hs71.sparse, hs71.start );
+    REQUIRE( r );
+    CHECK( r->stop == pr::SqpStop::Converged );
+    CHECK( pr::stop_name( r->stop ) == "converged" );
+    const pr::SqpCounters& n = r->counters;
+    std::println(
+        "HS 71: {} iterations, {} evaluations, {} Jacobians, {} Hessians, {} factors ({:.2e} s), {} inertia, {} "
+        "interior, "
+        "{} corrections ({} taken), {} projections ({} taken), {} raises",
+        r->iterations, r->evaluations, n.jacobians, n.hessians, n.factors, n.factor_seconds, n.inertia, n.interior,
+        n.corrections, n.corrected, n.projections, n.projected, n.regularised );
+    // A Jacobian at the start and at each point accepted; a Hessian at the start and at most one an iteration; a factor
+    // at least an iteration; HS 71's bounds are active at its optimum, so the interior point steps.
+    CHECK( n.jacobians == r->iterations + 1 );
+    CHECK( n.hessians >= 1 );
+    CHECK( n.hessians <= r->iterations + 1 );
+    CHECK( n.factors >= r->iterations );
+    CHECK( n.factor_seconds >= 0.0 );
+    CHECK( n.interior >= 1 );
+    CHECK( n.corrected <= n.corrections );
+    CHECK( n.projected <= n.projections );
+    // Stopped by the iterations' limit.
+    const auto short_dense = pr::minimise( hs71.problem, hs71.objective, hs71.start, { .max_iterations = 1 } );
+    REQUIRE( short_dense );
+    CHECK( short_dense->stop == pr::SqpStop::Iterations );
+    const auto short_sparse =
+        pr::minimise_sparse( hs71.sparse, hs71.start, { .max_iterations = 1, .fallback = false } );
+    REQUIRE( short_sparse );
+    CHECK( short_sparse->stop == pr::SqpStop::Iterations );
+    CHECK( !short_sparse->converged );
+    // With the feasibility fallback (the default; (19), (20)): at a feasible point it found, from which the
+    // feasibility-keeping iterations (their own budget, at least 100) here reach the optimum.
+    const auto fallen = pr::minimise_sparse( hs71.sparse, hs71.start, { .max_iterations = 1 } );
+    REQUIRE( fallen );
+    CHECK( ( fallen->stop == pr::SqpStop::Feasible || fallen->stop == pr::SqpStop::Converged ) );
+    CHECK( fallen->counters.fallbacks == 1 );
+    CHECK( fallen->met );
+    CHECK( pr::stop_name( pr::SqpStop::Stalled ) == "stalled" );
+}
+
+TEST_CASE( "The sparse SQP's feasibility restoration (16)", "[problem][sqp][sparse]" )
+{
+    // HS15 with its inequalities as slacks: x1 x2 - s1 = 0 (s1 >= 1), x1 + x2^2 - s2 = 0 (s2 >= 0), x1 <= 0.5. From
+    // (-2, 1) the main iterations stall with the constraints unmet (0.3.0: the penalty at 1e13; 0.4.0: no step the
+    // filter takes, the trust region at its limit); the restoration finds a feasible point, and from it they converge
+    // to the published optimum, 306.5 at (0.5, 2).
+    const auto c = []( const auto& x )
+    {
+        using T = std::remove_cvref_t< decltype( x[0] ) >;
+        return std::vector< T >{ x[0] * x[1] - x[2], x[0] + x[1] * x[1] - x[3] };
+    };
+    const auto f = []( const auto& x )
+    { return 100.0 * ( x[1] - x[0] * x[0] ) * ( x[1] - x[0] * x[0] ) + ( 1.0 - x[0] ) * ( 1.0 - x[0] ); };
+    const pr::SparseProblem hs15 = pr::sparse_by_ad(
+        { { .name = "x1", .upper = 0.5 },
+          { .name = "x2" },
+          { .name = "s1", .lower = 1.0 },
+          { .name = "s2", .lower = 0.0 } },
+        { { .name = "c1", .tolerance = 1e-8 }, { .name = "c2", .tolerance = 1e-8 } }, c, f );
+    std::vector< pr::SqpIteration > rows;
+    pr::SqpOptions options{ .optimality = 1e-8 };
+    options.progress = [&rows]( const pr::SqpIteration& it ) { rows.push_back( it ); };
+    const auto r = pr::minimise_sparse( hs15, vec( { -2.0, 1.0, 1.0, 0.0 } ), options );
+    INFO( ( r ? "" : r.error().message ) );
+    REQUIRE( r );
+    std::println(
+        "restoration: HS15: f {:.9f}, {} iterations ({} restoring)", r->f, r->iterations,
+        r->counters.restoration_iterations );
+    CHECK( r->stop == pr::SqpStop::Converged );
+    CHECK( r->met );
+    CHECK( std::abs( r->f - 306.5 ) < 1e-5 );
+    CHECK( std::abs( r->z[0] - 0.5 ) < 1e-6 );
+    CHECK( std::abs( r->z[1] - 2.0 ) < 1e-6 );
+    CHECK( r->counters.restorations >= 1 );
+    CHECK( r->counters.restoration_iterations >= 1 );
+    // The restoration's iterations reported with the main ones, marked, numbered on from them.
+    CHECK( std::ranges::any_of( rows, []( const pr::SqpIteration& it ) { return it.restoration; } ) );
+    CHECK( pr::sqp_line( rows.front() ).find( "restoration" ) == std::string::npos );
+    for ( std::size_t k = 1; k < rows.size(); ++k )
+    {
+        CHECK( rows[k].iteration >= rows[k - 1].iteration );
+    }
+    CHECK( r->history.size() == rows.size() );
+
+    // x^2 + 1 = 0 has no solution: the restoration finds the least violation (x = 0) and lowers it no further. Under
+    // the l1 merit (0.3.0) its own iterations converged there, and the solve stopped as infeasible; under the filter
+    // (12) they stall there (its Hessian without the constraints' curvature, the filter takes steps that bend its
+    // constraints for small falls of the violation), and the solve stops as stalled: not converged, at the least
+    // violation.
+    const pr::SparseProblem none = pr::sparse_by_ad(
+        { { .name = "x" } }, { { .name = "c", .target = -1.0, .tolerance = 1e-8 } },
+        []( const auto& x )
+        {
+            using T = std::remove_cvref_t< decltype( x[0] ) >;
+            return std::vector< T >{ x[0] * x[0] };
+        },
+        []( const auto& x ) { return x[0]; } );
+    const auto infeasible = pr::minimise_sparse( none, vec( { 2.0 } ) );
+    REQUIRE( infeasible );
+    std::println(
+        "restoration: x^2 + 1 = 0: {} after {} iterations, {} restorations, x = {:.3e}",
+        pr::stop_name( infeasible->stop ), infeasible->iterations, infeasible->counters.restorations,
+        infeasible->z[0] );
+    CHECK( ( infeasible->stop == pr::SqpStop::Infeasible || infeasible->stop == pr::SqpStop::Stalled ) );
+    CHECK( !infeasible->converged );
+    CHECK( !infeasible->met );
+    CHECK( std::abs( infeasible->z[0] ) < 1e-3 );
+    CHECK( pr::stop_name( pr::SqpStop::Infeasible ) == "infeasible" );
+}
+
+TEST_CASE( "The sparse SQP's filter (12), (13)", "[problem][sqp][sparse]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    // A pair enters with its margins, ( ( 1 - 1e-5 ) theta, f - 1e-8 theta ), and the pairs it dominates leave;
+    // theta_max refuses what reaches it, and is only ever lowered.
+    impl::Filter filter{ 1.0 };
+    CHECK( filter.acceptable( 0.5, 10.0 ) );
+    CHECK( !filter.acceptable( 1.0, -10.0 ) );
+    filter.add( 0.5, 2.0 );
+    CHECK( filter.size() == 1 );
+    CHECK( !filter.acceptable( 0.5, 2.0 ) );
+    CHECK( !filter.acceptable( 0.6, 2.0 ) );
+    CHECK( filter.acceptable( 0.5 * ( 1.0 - 2e-5 ), 3.0 ) );
+    CHECK( filter.acceptable( 0.6, 1.9 ) );
+    filter.add( 0.1, 1.0 );
+    CHECK( filter.size() == 1 );
+    filter.add( 0.05, 5.0 );
+    CHECK( filter.size() == 2 );
+    filter.cap( 2.0 );
+    CHECK( filter.acceptable( 0.9, 0.0 ) );
+    filter.cap( 0.2 );
+    CHECK( !filter.acceptable( 0.3, -1.0 ) );
+    // theta_max: twice the least violation reached, at least 1e-2.
+    CHECK( impl::ceiling( 1.0 ) == 2.0 );
+    CHECK( impl::ceiling( 0.0 ) == 1e-2 );
+
+    // Away from feasibility a trial point is taken where theta or f falls enough (the filter gains the point's pair);
+    // near it, where the step descends, by f's Armijo condition (the filter unchanged).
+    const impl::Filter none{};
+    const impl::Here infeasible{ .theta = 1.0, .f = 1.0, .theta_min = 1e-4, .descent = -1.0 };
+    CHECK( impl::take( none, infeasible, 0.9, 1.5, 1.0 ) == impl::Taken::Violation );
+    CHECK( impl::take( none, infeasible, 1.5, 0.9, 1.0 ) == impl::Taken::Violation );
+    CHECK( impl::take( none, infeasible, 1.0, 1.0, 1.0 ) == impl::Taken::Refused );
+    CHECK( impl::take( none, infeasible, std::nan( "" ), 0.0, 1.0 ) == impl::Taken::Refused );
+    CHECK( impl::take( filter, infeasible, 0.3, 0.0, 1.0 ) == impl::Taken::Refused ); // above theta_max
+    const impl::Here feasible{ .theta = 0.0, .f = 1.0, .theta_min = 1e-4, .descent = -1.0 };
+    CHECK( impl::take( none, feasible, 1e-6, 0.5, 1.0 ) == impl::Taken::Objective );
+    CHECK( impl::take( none, feasible, 0.0, 1.0, 1.0 ) == impl::Taken::Refused );
+    // From a feasible point along a step that does not descend, a violation of 0 kept is no fall of it (HS70: such a
+    // step taken left the pair ( 0, f ) in the filter, which refused every later point).
+    const impl::Here uphill{ .theta = 0.0, .f = 1.0, .theta_min = 1e-4, .descent = 0.5 };
+    CHECK( impl::take( none, uphill, 0.0, 1.5, 1.0 ) == impl::Taken::Refused );
+    CHECK( impl::take( none, uphill, 0.0, 0.9, 1.0 ) == impl::Taken::Violation );
+    CHECK( impl::smallest_step( uphill ) == 0.05 * 1e-5 );
+}
+
+TEST_CASE(
+    "The KKT system: a factor that breaks down solves to NaN, never to uninitialised memory", "[problem][sqp][sparse]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    // W = -delta_s: with the static regularisation the only pivot is exactly 0, and the LDL^T breaks down. Eigen's
+    // solve then writes nothing; the second-order corrections read what was there (found by valgrind on CUTEst's
+    // A0NSDSDS, whose result depended on the process's memory layout).
+    Eigen::SparseMatrix< double > w( 1, 1 );
+    w.insert( 0, 0 ) = -impl::Kkt::delta_s;
+    const Eigen::SparseMatrix< double > j( 0, 1 );
+    impl::Kkt kkt{ w, j };
+    CHECK( !kkt.factor( VectorXd::Zero( 1 ), 0.0 ) );
+    CHECK( !kkt.factored() );
+    CHECK( kkt.solve( vec( { 1.0 } ) ).array().isNaN().all() );
+    CHECK( kkt.factor( VectorXd::Zero( 1 ), 1.0 ) );
+    CHECK( kkt.factored() );
+    CHECK( std::abs( kkt.solve( vec( { 1.0 } ) )[0] - 1.0 / ( 1.0 - impl::Kkt::delta_s ) ) < 1e-12 );
+}
+
+TEST_CASE(
+    "The KKT system refactored with other Sigma and delta solves as one assembled afresh, to the bit (7)",
+    "[problem][sqp][sparse]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    // W with a coupling and no entry on one diagonal (unknown 2), J of two rows: the second factor of one system (its
+    // ordering kept, the diagonal's values replaced) against a system that only ever had that factor.
+    Eigen::SparseMatrix< double > w( 4, 4 );
+    w.insert( 0, 0 ) = 2.0;
+    w.insert( 1, 0 ) = 0.3;
+    w.insert( 1, 1 ) = 1.5;
+    w.insert( 3, 1 ) = -0.7;
+    w.insert( 3, 3 ) = 0.9;
+    Eigen::SparseMatrix< double > j( 2, 4 );
+    j.insert( 0, 0 ) = 1.0;
+    j.insert( 0, 2 ) = 3.0;
+    j.insert( 1, 1 ) = -2.0;
+    j.insert( 1, 3 ) = 0.5;
+    w.makeCompressed();
+    j.makeCompressed();
+    const VectorXd rhs = vec( { 1.0, -2.0, 0.5, 3.0, 0.25, -1.0 } );
+    const VectorXd sigma = vec( { 0.0, 1e3, 7.0, 1e-6 } );
+    impl::Kkt twice{ w, j };
+    CHECK( twice.factor( VectorXd::Zero( 4 ), 0.1 ) );
+    CHECK( twice.factor( sigma, 2.5 ) );
+    impl::Kkt once{ w, j };
+    CHECK( once.factor( sigma, 2.5 ) );
+    const VectorXd a = twice.solve( rhs );
+    const VectorXd b = once.solve( rhs );
+    CHECK( ( a.array() == b.array() ).all() );
+}
+
+TEST_CASE(
+    "The bounds' interior point from a floor: a raised trust region shortens a bounded step (10), (11)",
+    "[problem][sqp][sparse]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    // min -10 p + 1/2 p ( W + delta ) p, -1 <= p <= 1, W = 0: from no regularisation the bound holds the step at 1;
+    // from delta = 20 (a raised trust region) it is 10 / 20 = 0.5, inside the bounds.
+    Eigen::SparseMatrix< double > w( 1, 1 );
+    w.insert( 0, 0 ) = 0.0;
+    const Eigen::SparseMatrix< double > j( 0, 1 );
+    const VectorXd lo = vec( { -1.0 } );
+    const VectorXd hi = vec( { 1.0 } );
+    const VectorXd grad = vec( { -10.0 } );
+    const VectorXd none( 0 );
+    for ( const double floor : { 0.0, 20.0 } )
+    {
+        impl::Kkt kkt{ w, j };
+        impl::InteriorPoint ip{ kkt, lo, hi, floor };
+        const impl::Step step =
+            ip.solve( grad, none, impl::Step{ .p = vec( { 0.0 } ), .lambda = none, .nu = vec( { 0.0 } ) } );
+        std::println( "interior point: from delta {}: p = {:.10f}", floor, step.p[0] );
+        CHECK( step.converged );
+        CHECK( ip.delta() == floor );
+        CHECK( std::abs( step.p[0] - ( floor > 0.0 ? 0.5 : 1.0 ) ) < 1e-8 );
+    }
+}
+
+TEST_CASE(
+    "The QP on the bounds the last one held: its answer where they still hold, none where not (9)",
+    "[problem][sqp][sparse]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    // min -10 p0 - p1 + 1/2 ( p0^2 + 2 p1^2 ), p0 + p1 = 0.5, -1 <= p <= 1: p0 = 10 / 3 without the bounds, so p0 = 1
+    // on its upper bound, p1 = -0.5 free, lambda = 2 (2 p1 - 1 + lambda = 0), p0's multiplier 1 - 10 + 2 = -7 (the
+    // upper's 7).
+    Eigen::SparseMatrix< double > w( 2, 2 );
+    w.insert( 0, 0 ) = 1.0;
+    w.insert( 1, 1 ) = 2.0;
+    Eigen::SparseMatrix< double > j( 1, 2 );
+    j.insert( 0, 0 ) = 1.0;
+    j.insert( 0, 1 ) = 1.0;
+    w.makeCompressed();
+    j.makeCompressed();
+    const VectorXd grad = vec( { -10.0, -1.0 } );
+    const VectorXd c = vec( { -0.5 } );
+    const VectorXd lo = vec( { -1.0, -1.0 } );
+    const VectorXd hi = vec( { 1.0, 1.0 } );
+    impl::Kkt kkt{ w, j };
+    impl::InteriorPoint ip{ kkt, lo, hi };
+    const impl::Step interior = ip.solve(
+        grad, c, impl::Step{ .p = vec( { 0.0, 0.0 } ), .lambda = vec( { 0.0 } ), .nu = vec( { 0.0, 0.0 } ) } );
+    REQUIRE( interior.converged );
+    const impl::Sides sides = impl::held_sides( interior.p, interior.nu, lo, hi );
+    CHECK( sides[0] == 1 );
+    CHECK( sides[1] == 0 );
+    const auto answer = impl::on_sides( kkt, 0.0, grad, c, lo, hi, sides );
+    REQUIRE( answer.has_value() );
+    if ( !answer )
+    {
+        return;
+    }
+    const impl::Step& held = *answer;
+    std::println(
+        "held bounds: p = ( {:.12f}, {:.12f} ), lambda {:.12f}, nu0 {:.12f}", held.p[0], held.p[1], held.lambda[0],
+        held.nu[0] );
+    CHECK( held.p[0] == 1.0 );
+    CHECK( std::abs( held.p[1] + 0.5 ) < 1e-12 );
+    CHECK( std::abs( held.lambda[0] - 2.0 ) < 1e-10 );
+    CHECK( std::abs( held.nu[0] + 7.0 ) < 1e-10 );
+    CHECK( held.nu[1] == 0.0 );
+    CHECK( ( held.p - interior.p ).cwiseAbs().maxCoeff() < 1e-8 );
+    // p0 on its lower bound: p1 = 1.5 beyond its own; no bound held: p0 = 10 / 3 beyond its upper.
+    impl::Sides lower( 2 );
+    lower << -1, 0;
+    CHECK( !impl::on_sides( kkt, 0.0, grad, c, lo, hi, lower ).has_value() );
+    CHECK( !impl::on_sides( kkt, 0.0, grad, c, lo, hi, impl::Sides::Zero( 2 ) ).has_value() );
+    // Only p1 held at its lower bound: p0 = 1.5 beyond its bound.
+    impl::Sides other( 2 );
+    other << 0, -1;
+    CHECK( !impl::on_sides( kkt, 0.0, grad, c, lo, hi, other ).has_value() );
+}
+
+TEST_CASE( "The interior point ended on the bounds it has found, by one factor (10)", "[problem][sqp][sparse]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    // The QP of the test of (9) above: the interior point stops on p0's upper bound as soon as its iterates hold it
+    // twice running, with the exact answer, in fewer factors than to mu = 1e-10.
+    Eigen::SparseMatrix< double > w( 2, 2 );
+    w.insert( 0, 0 ) = 1.0;
+    w.insert( 1, 1 ) = 2.0;
+    Eigen::SparseMatrix< double > j( 1, 2 );
+    j.insert( 0, 0 ) = 1.0;
+    j.insert( 0, 1 ) = 1.0;
+    w.makeCompressed();
+    j.makeCompressed();
+    const VectorXd grad = vec( { -10.0, -1.0 } );
+    const VectorXd c = vec( { -0.5 } );
+    const VectorXd lo = vec( { -1.0, -1.0 } );
+    const VectorXd hi = vec( { 1.0, 1.0 } );
+    pr::SqpCounters counters;
+    impl::Kkt kkt{ w, j, &counters };
+    impl::InteriorPoint ip{ kkt, lo, hi };
+    const impl::Step step = ip.solve(
+        grad, c, impl::Step{ .p = vec( { 0.0, 0.0 } ), .lambda = vec( { 0.0 } ), .nu = vec( { 0.0, 0.0 } ) } );
+    std::println(
+        "interior point ended: crossed {}, {} factors, p = ( {:.12f}, {:.12f} )", ip.crossed(), counters.factors,
+        step.p[0], step.p[1] );
+    CHECK( ip.crossed() );
+    CHECK( step.converged );
+    CHECK( step.p[0] == 1.0 );
+    CHECK( std::abs( step.p[1] + 0.5 ) < 1e-12 );
+    CHECK( std::abs( step.nu[0] + 7.0 ) < 1e-10 );
+}
+
+TEST_CASE( "The interior point's floor once a restoration has failed (10), (16)", "[problem][sqp][sparse]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    // No floor until a restoration has failed (0.4.1's rule); after, the trust region's (11) on a retry at a point that
+    // does not meet the constraints (0.5.0's).
+    CHECK( impl::interior_floor( 1, false, 5.0, false ) == 0.0 );
+    CHECK( impl::interior_floor( 0, false, 5.0, true ) == 0.0 );
+    CHECK( impl::interior_floor( 1, true, 5.0, true ) == 0.0 );
+    CHECK( impl::interior_floor( 1, false, 5.0, true ) == 5.0 );
+}
+
+TEST_CASE( "A value that is not finite refuses the point (0.9.0)", "[problem][sqp][sparse]" )
+{
+    // min exp( x ) - 2 x (x* = ln 2), its objective NaN beyond x = 2 (an evaluation that breaks down): at the start the
+    // solve's error, at a trial point a shorter step. Found by the Python bindings' tests: a NaN objective at the start
+    // "converged" in no iteration.
+    const auto problem = []( double beyond )
+    {
+        pr::SparseProblem p{ .variables = { { .name = "x" } } };
+        p.objective = [beyond]( const VectorXd& z ) -> std::expected< pr::ObjectiveValue, pr::Error >
+        {
+            if ( z[0] > beyond )
+            {
+                const double nan = std::numeric_limits< double >::quiet_NaN();
+                return pr::ObjectiveValue{ .f = nan, .gradient = VectorXd::Constant( 1, nan ) };
+            }
+            return pr::ObjectiveValue{ .f = std::exp( z[0] ) - 2.0 * z[0],
+                                       .gradient = VectorXd::Constant( 1, std::exp( z[0] ) - 2.0 ) };
+        };
+        p.values = []( const VectorXd& ) -> std::expected< VectorXd, pr::Error > { return VectorXd( 0 ); };
+        p.derivatives = []( const VectorXd& ) -> std::expected< pr::SparseEvaluation, pr::Error >
+        { return pr::SparseEvaluation{ .g = VectorXd( 0 ), .jacobian = pr::SparseMatrix( 0, 1 ) }; };
+        p.hessian = []( const VectorXd& z, double sigma,
+                        const VectorXd& ) -> std::expected< pr::SparseMatrix, pr::Error >
+        {
+            pr::SparseMatrix w( 1, 1 );
+            w.insert( 0, 0 ) = sigma * std::exp( z[0] );
+            return w;
+        };
+        return p;
+    };
+    CHECK( !pr::minimise_sparse( problem( -10.0 ), vec( { 0.0 } ) ) );
+    const auto r = pr::minimise_sparse( problem( 2.0 ), vec( { -6.0 } ), { .warm = true } );
+    REQUIRE( r );
+    CHECK( r->converged );
+    CHECK( std::abs( r->z[0] - std::log( 2.0 ) ) < 1e-7 );
+}
+
+// The Hessian by differences (differences.hpp; docs/algorithm.md section 7, (D1) to (D4)).
+namespace
+{
+
+// The lower triangle of a full matrix's pattern, ones.
+pr::SparseMatrix lower_pattern( const MatrixXd& a )
+{
+    pr::SparseMatrix out( a.rows(), a.cols() );
+    for ( Eigen::Index j = 0; j < a.cols(); ++j )
+    {
+        for ( Eigen::Index i = j; i < a.rows(); ++i )
+        {
+            if ( a( i, j ) != 0.0 || a( j, i ) != 0.0 )
+            {
+                out.insert( i, j ) = 1.0;
+            }
+        }
+    }
+    out.makeCompressed();
+    return out;
+}
+
+// The quadratic 1/2 z^T A z, its Hessian A, as a problem without constraints or Hessian.
+pr::SparseProblem quadratic( const MatrixXd& a )
+{
+    pr::SparseProblem p{ .variables = std::vector< pr::Variable >(
+                             static_cast< std::size_t >( a.cols() ), pr::Variable{ .name = "z" } ) };
+    p.objective = [a]( const VectorXd& z ) -> std::expected< pr::ObjectiveValue, pr::Error >
+    { return pr::ObjectiveValue{ .f = 0.5 * z.dot( a * z ), .gradient = a * z }; };
+    p.values = []( const VectorXd& ) -> std::expected< VectorXd, pr::Error > { return VectorXd( 0 ); };
+    p.derivatives = [n = a.cols()]( const VectorXd& ) -> std::expected< pr::SparseEvaluation, pr::Error >
+    { return pr::SparseEvaluation{ .g = VectorXd( 0 ), .jacobian = pr::SparseMatrix( 0, n ) }; };
+    return p;
+}
+
+// A band of half-width `width` with, where `arrow`, unknown n - 1 coupled to every other (a transfer's duration).
+MatrixXd band( Eigen::Index n, Eigen::Index width, bool arrow )
+{
+    MatrixXd a = MatrixXd::Zero( n, n );
+    for ( Eigen::Index i = 0; i < n; ++i )
+    {
+        for ( Eigen::Index j = std::max( Eigen::Index{ 0 }, i - width ); j <= std::min( n - 1, i + width ); ++j )
+        {
+            a( i, j ) = 1.0 / static_cast< double >( 1 + i + 2 * j ) + ( i == j ? 4.0 : 0.0 );
+        }
+    }
+    if ( arrow )
+    {
+        for ( Eigen::Index i = 0; i < n; ++i )
+        {
+            a( i, n - 1 ) = a( n - 1, i ) = 0.25 + 0.01 * static_cast< double >( i );
+        }
+    }
+    return MatrixXd( 0.5 * ( a + a.transpose() ) );
+}
+
+// The minimum-time double integrator by trapezoids: x' = v, v' = u, |u| <= 1, from rest at 0 to rest at 1, its
+// duration T an unknown in every defect. Unknowns ( x, v, u ) a point, then T; constraints: the start, the end, then
+// per interval the defects x_b - x_a - T h / 2 ( v_a + v_b ) and v_b - v_a - T h / 2 ( u_a + u_b ).
+struct MinimumTime
+{
+    std::size_t n; // intervals
+
+    [[nodiscard]] std::size_t unknowns() const { return ( 3 * ( n + 1 ) ) + 1; }
+
+    [[nodiscard]] pr::SparseProblem problem() const
+    {
+        std::vector< pr::Variable > variables;
+        for ( std::size_t k = 0; k <= n; ++k )
+        {
+            variables.push_back( { .name = std::format( "x{}", k ) } );
+            variables.push_back( { .name = std::format( "v{}", k ) } );
+            variables.push_back( { .name = std::format( "u{}", k ), .lower = -1.0, .upper = 1.0 } );
+        }
+        variables.push_back( { .name = "T", .lower = 0.1, .upper = 10.0 } );
+        const std::size_t m = 4 + ( 2 * n );
+        const std::vector< pr::Constraint > constraints( m, pr::Constraint{ .name = "c", .tolerance = 1e-10 } );
+        const std::size_t intervals = n;
+        const auto g = [intervals]( const auto& z )
+        {
+            using T = std::remove_cvref_t< decltype( z[0] ) >;
+            const auto at = [&z]( std::size_t k, std::size_t c ) -> const T& { return z[( 3 * k ) + c]; };
+            const T& duration = z[3 * ( intervals + 1 )];
+            const double h = 1.0 / static_cast< double >( intervals );
+            std::vector< T > out{ at( 0, 0 ), at( 0, 1 ), at( intervals, 0 ) - 1.0, at( intervals, 1 ) };
+            for ( std::size_t k = 0; k < intervals; ++k )
+            {
+                out.push_back( at( k + 1, 0 ) - at( k, 0 ) - duration * ( 0.5 * h ) * ( at( k, 1 ) + at( k + 1, 1 ) ) );
+                out.push_back( at( k + 1, 1 ) - at( k, 1 ) - duration * ( 0.5 * h ) * ( at( k, 2 ) + at( k + 1, 2 ) ) );
+            }
+            return out;
+        };
+        const auto f = [intervals]( const auto& z ) { return z[3 * ( intervals + 1 )]; };
+        return pr::sparse_by_ad( std::move( variables ), constraints, g, f );
+    }
+
+    // The first guess: x a ramp, v and u level, T = 3; `generic` moves every value a little off, so that no entry of
+    // the Jacobian is zero by chance.
+    [[nodiscard]] VectorXd start( bool generic ) const
+    {
+        VectorXd z( static_cast< Eigen::Index >( unknowns() ) );
+        for ( std::size_t k = 0; k <= n; ++k )
+        {
+            const double s = static_cast< double >( k ) / static_cast< double >( n );
+            const auto at = static_cast< Eigen::Index >( 3 * k );
+            z[at] = s;
+            z[at + 1] = 1.0 / 3.0;
+            z[at + 2] = generic ? 0.1 * std::sin( 1.0 + 3.0 * s ) : 0.0;
+        }
+        z[static_cast< Eigen::Index >( 3 * ( n + 1 ) )] = 3.0;
+        return z;
+    }
+};
+
+} // namespace
+
+TEST_CASE( "The Hessian by differences: the groups of a band and of an arrow (D2)", "[problem][differences]" )
+{
+    // A tridiagonal pattern: three groups, as grouping the columns alone gives.
+    const pr::HessianGroups tri = pr::group_columns( lower_pattern( band( 12, 1, false ) ) );
+    CHECK( tri.count() == 3 );
+    // A band of half-width 3 with an unknown coupled to every other: the arrow's unknown alone in a group, the band's
+    // others as without it (Curtis, Powell and Reid's grouping of the columns alone needs one an unknown here).
+    const pr::HessianGroups plain = pr::group_columns( lower_pattern( band( 40, 3, false ) ) );
+    const pr::HessianGroups arrow = pr::group_columns( lower_pattern( band( 40, 3, true ) ) );
+    CHECK( plain.count() == 7 );
+    CHECK( arrow.count() <= plain.count() + 1 );
+    CHECK( arrow.members[0] == std::vector< Eigen::Index >{ 39 } );
+    // Every entry of the lower triangle read once.
+    CHECK( arrow.rows.size() == static_cast< std::size_t >( lower_pattern( band( 40, 3, true ) ).nonZeros() ) );
+    // On a quadratic the differences of a linear gradient: the Hessian to rounding.
+    for ( const bool with_arrow : { false, true } )
+    {
+        const MatrixXd a = band( 40, 3, with_arrow );
+        const auto p = pr::with_hessian_by_differences( quadratic( a ), lower_pattern( a ) );
+        REQUIRE( p );
+        const VectorXd z = VectorXd::LinSpaced( 40, -2.0, 3.0 );
+        const auto w = p->hessian( z, 1.0, VectorXd( 0 ) );
+        REQUIRE( w );
+        const MatrixXd full = MatrixXd( MatrixXd( *w ).selfadjointView< Eigen::Lower >() );
+        CHECK( ( full - a ).cwiseAbs().maxCoeff() < 1e-6 );
+    }
+    // A pattern not of the unknowns' size, an empty column (an unknown nothing curves: in no group).
+    CHECK( !pr::with_hessian_by_differences( quadratic( band( 4, 1, false ) ), pr::SparseMatrix( 3, 3 ) ) );
+    MatrixXd gap = band( 5, 1, false );
+    gap.row( 2 ).setZero();
+    gap.col( 2 ).setZero();
+    const pr::HessianGroups g = pr::group_columns( lower_pattern( gap ) );
+    CHECK( g.group[2] == -1 );
+}
+
+TEST_CASE(
+    "The Hessian by differences against the exact one, and the solves on it", "[problem][sqp][sparse][differences]" )
+{
+    for ( const HsProblem& hs : hock_schittkowski() )
+    {
+        INFO( hs.name );
+        const auto e = hs.sparse.derivatives( hs.start );
+        REQUIRE( e );
+        std::vector< Eigen::Index > all( hs.sparse.unknowns() );
+        std::ranges::iota( all, Eigen::Index{ 0 } );
+        const auto p = pr::with_hessian_by_differences( hs.sparse, pr::hessian_pattern( e->jacobian, all ) );
+        REQUIRE( p );
+        const VectorXd y = VectorXd::LinSpaced( static_cast< Eigen::Index >( hs.sparse.equations() ), 0.5, 1.5 );
+        const auto exact = hs.sparse.hessian( hs.start, 0.7, y );
+        const auto by_differences = p->hessian( hs.start, 0.7, y );
+        REQUIRE( exact );
+        REQUIRE( by_differences );
+        const MatrixXd a = MatrixXd( MatrixXd( *exact ).selfadjointView< Eigen::Lower >() );
+        const MatrixXd b = MatrixXd( MatrixXd( *by_differences ).selfadjointView< Eigen::Lower >() );
+        CHECK( ( a - b ).cwiseAbs().maxCoeff() < 1e-6 * std::max( 1.0, a.cwiseAbs().maxCoeff() ) );
+        const auto r = pr::minimise_sparse( *p, hs.start );
+        const auto reference = pr::minimise_sparse( hs.sparse, hs.start );
+        REQUIRE( r );
+        REQUIRE( reference );
+        std::println(
+            "differences: {}: f {:.9f}, {} iterations (exact {}), {} Hessians", hs.name, r->f, r->iterations,
+            reference->iterations, r->counters.hessians );
+        CHECK( r->converged );
+        CHECK( ( r->z - hs.optimum ).cwiseAbs().maxCoeff() < hs.tolerance );
+        CHECK( r->iterations <= reference->iterations + 2 );
+    }
+}
+
+TEST_CASE(
+    "The Hessian by differences on an optimal control problem with a free duration",
+    "[problem][sqp][sparse][differences]" )
+{
+    const MinimumTime mt{ .n = 20 };
+    const pr::SparseProblem exact = mt.problem();
+    const auto e = exact.derivatives( mt.start( true ) );
+    REQUIRE( e );
+    const pr::SparseMatrix pattern =
+        pr::hessian_pattern( e->jacobian, { static_cast< Eigen::Index >( mt.unknowns() - 1 ) } );
+    const pr::HessianGroups groups = pr::group_columns( pattern );
+    // 64 unknowns, T in every defect: a handful of groups, T's alone.
+    std::println( "differences: minimum time, {} unknowns, {} groups", mt.unknowns(), groups.count() );
+    CHECK( groups.count() <= 8 );
+    CHECK( groups.members[0] == std::vector< Eigen::Index >{ static_cast< Eigen::Index >( mt.unknowns() - 1 ) } );
+    // Counting the problem's evaluations: the Hessian at an accepted point costs a group's each (two where central),
+    // the point's own kept.
+    int objectives = 0;
+    pr::SparseProblem counted = exact;
+    counted.objective = [&objectives, f = exact.objective]( const VectorXd& z )
+    {
+        ++objectives;
+        return f( z );
+    };
+    const auto p = pr::with_hessian_by_differences( counted, pattern );
+    REQUIRE( p );
+    const auto r = pr::minimise_sparse( *p, mt.start( false ) );
+    const auto reference = pr::minimise_sparse( exact, mt.start( false ) );
+    REQUIRE( r );
+    REQUIRE( reference );
+    std::println(
+        "differences: minimum time: T {:.9f} in {} iterations (exact {:.9f} in {}), {} objectives for {} evaluations "
+        "and "
+        "{} Hessians",
+        r->f, r->iterations, reference->f, reference->iterations, objectives, r->evaluations, r->counters.hessians );
+    CHECK( r->converged );
+    CHECK( reference->converged );
+    CHECK( std::abs( r->f - reference->f ) < 1e-8 );
+    CHECK( r->iterations <= reference->iterations + 3 );
+    // (and the objective's scale, once at the start, not among the evaluations)
+    const int per_group = pr::DifferenceOptions{}.central ? 2 : 1;
+    CHECK( objectives == 1 + r->evaluations + r->counters.hessians * per_group * static_cast< int >( groups.count() ) );
+}
+
+TEST_CASE( "The Hessian by differences: a refused side tried on the other", "[problem][differences]" )
+{
+    // f = exp( z0 ) + z0 z1 + z1^2, refused for z0 > 1 (or, `strict`, for z0 other than 1): at z0 = 1 the forward step
+    // is refused and the backward one taken; where both are refused, an error naming the unknown.
+    const auto problem = []( bool strict )
+    {
+        pr::SparseProblem p{ .variables = { { .name = "a" }, { .name = "b" } } };
+        p.objective = [strict]( const VectorXd& z ) -> std::expected< pr::ObjectiveValue, pr::Error >
+        {
+            if ( z[0] > 1.0 || ( strict && z[0] != 1.0 ) )
+            {
+                return std::unexpected{ pr::Error{ "test", "outside" } };
+            }
+            return pr::ObjectiveValue{ .f = std::exp( z[0] ) + z[0] * z[1] + z[1] * z[1],
+                                       .gradient = vec( { std::exp( z[0] ) + z[1], z[0] + 2.0 * z[1] } ) };
+        };
+        p.values = []( const VectorXd& ) -> std::expected< VectorXd, pr::Error > { return VectorXd( 0 ); };
+        p.derivatives = []( const VectorXd& ) -> std::expected< pr::SparseEvaluation, pr::Error >
+        { return pr::SparseEvaluation{ .g = VectorXd( 0 ), .jacobian = pr::SparseMatrix( 0, 2 ) }; };
+        MatrixXd full( 2, 2 );
+        full << 1.0, 1.0, 1.0, 1.0;
+        auto q = pr::with_hessian_by_differences( p, lower_pattern( full ) );
+        REQUIRE( q );
+        return *q;
+    };
+    const auto w = problem( false ).hessian( vec( { 1.0, 0.5 } ), 1.0, VectorXd( 0 ) );
+    REQUIRE( w );
+    // The backward side alone over the central step h = 6e-6: an error of h exp( 1 ) / 2 in a's entry.
+    CHECK( std::abs( w->coeff( 0, 0 ) - std::exp( 1.0 ) ) < 1e-5 );
+    CHECK( std::abs( w->coeff( 1, 0 ) - 1.0 ) < 1e-6 );
+    CHECK( std::abs( w->coeff( 1, 1 ) - 2.0 ) < 1e-6 );
+    const auto refused = problem( true ).hessian( vec( { 1.0, 0.5 } ), 1.0, VectorXd( 0 ) );
+    REQUIRE( !refused );
+    CHECK( refused.error().message.find( "either side of a" ) != std::string::npos );
+}
+
+TEST_CASE( "The Hessian by differences: a pattern's assumption checked (D4)", "[problem][differences]" )
+{
+    // The objective's curvature assumed on the diagonal: on a tridiagonal Hessian the check fails and the full
+    // pattern's groups are taken (W then exact to rounding); on a diagonal one it passes at the cost of one gradient.
+    const auto counted = []( const MatrixXd& a, int& calls )
+    {
+        pr::SparseProblem p = quadratic( a );
+        p.objective = [&calls, f = p.objective]( const VectorXd& z )
+        {
+            ++calls;
+            return f( z );
+        };
+        return p;
+    };
+    const MatrixXd tri = band( 12, 1, false );
+    const MatrixXd diagonal = MatrixXd( tri.diagonal().asDiagonal() );
+    const VectorXd z = VectorXd::LinSpaced( 12, -2.0, 3.0 );
+    for ( const bool coupled : { true, false } )
+    {
+        INFO( ( coupled ? "tridiagonal" : "diagonal" ) );
+        const MatrixXd& a = coupled ? tri : diagonal;
+        int calls = 0;
+        const auto p = pr::with_hessian_by_differences(
+            counted( a, calls ), lower_pattern( diagonal ), { .central = false },
+            [&tri] { return lower_pattern( tri ); } );
+        REQUIRE( p );
+        const auto w = p->hessian( z, 1.0, VectorXd( 0 ) );
+        REQUIRE( w );
+        const MatrixXd full = MatrixXd( MatrixXd( *w ).selfadjointView< Eigen::Lower >() );
+        CHECK( ( full - a ).cwiseAbs().maxCoeff() < 1e-6 );
+        // The point itself, a group (the diagonal's), the check; widened, the tridiagonal's three groups too.
+        CHECK( calls == ( coupled ? 6 : 3 ) );
+        // Checked once: the next Hessian on the groups chosen, without the check.
+        calls = 0;
+        REQUIRE( p->hessian( z, 1.0, VectorXd( 0 ) ) );
+        CHECK( calls == ( coupled ? 4 : 2 ) );
+    }
+    // The objective's diagonal form of (D3): its unknowns' diagonal beyond the constraints' pattern.
+    pr::SparseMatrix j( 1, 4 );
+    j.insert( 0, 0 ) = 2.0;
+    j.insert( 0, 1 ) = 3.0;
+    const pr::SparseMatrix assumed = pr::hessian_pattern( j, { 1, 2, 3 }, pr::ObjectiveCurvature::Diagonal );
+    const pr::SparseMatrix whole = pr::hessian_pattern( j, { 1, 2, 3 } );
+    CHECK( assumed.nonZeros() == 5 ); // ( 0, 0 ), ( 1, 0 ), ( 1, 1 ), ( 2, 2 ), ( 3, 3 )
+    CHECK( whole.nonZeros() == 8 );   // and ( 2, 1 ), ( 3, 1 ), ( 3, 2 )
+}
+
+TEST_CASE( "The feasibility fallback: once feasible, never worse (19), (20)", "[problem][sqp][sparse]" )
+{
+    // HS 71 cut to two iterations: whatever the iterations reach, the answer meets the constraints, converged or at the
+    // best feasible point the fallback found ("feasible").
+    const auto all = hock_schittkowski();
+    const auto hs71 = std::ranges::find_if( all, []( const HsProblem& h ) { return h.name == "HS 71"; } );
+    REQUIRE( hs71 != all.end() );
+    for ( const int limit : { 1, 2, 3 } )
+    {
+        INFO( "max_iterations " << limit );
+        const auto r = pr::minimise_sparse( hs71->sparse, hs71->start, { .max_iterations = limit } );
+        REQUIRE( r );
+        std::println(
+            "fallback: HS 71 in {}: {}, f {:.9f}, {} fallback iterations", limit, pr::stop_name( r->stop ), r->f,
+            r->counters.fallback_iterations );
+        CHECK( r->met );
+        CHECK( ( r->converged || r->stop == pr::SqpStop::Feasible ) );
+    }
+    CHECK( pr::stop_name( pr::SqpStop::Feasible ) == "feasible" );
+}
+
+TEST_CASE( "The feasibility fallback: no feasible point met, one sought from the start", "[problem][sqp][sparse]" )
+{
+    // The minimum-time double integrator from its infeasible start, three iterations: without the fallback the answer
+    // breaks the constraints; with it, the violation's least squares from the start finds a feasible point and the
+    // feasibility-keeping iterations go on from there.
+    const MinimumTime mt{ .n = 20 };
+    const pr::SparseProblem p = mt.problem();
+    const auto without = pr::minimise_sparse( p, mt.start( false ), { .max_iterations = 3, .fallback = false } );
+    const auto with = pr::minimise_sparse( p, mt.start( false ), { .max_iterations = 3 } );
+    REQUIRE( without );
+    REQUIRE( with );
+    std::println(
+        "fallback: minimum time in 3: without met {} f {:.6f}; with met {} f {:.6f} stop {} ({} fallback iterations)",
+        without->met, without->f, with->met, with->f, pr::stop_name( with->stop ), with->counters.fallback_iterations );
+    CHECK( !without->met );
+    CHECK( with->met );
+    CHECK( with->counters.fallbacks == 1 );
+    CHECK( with->counters.fallback_iterations > 0 );
+}
+
+namespace
+{
+
+// Quadratic functions of four unknowns: the objective, two quadratic constraints and a linear one.
+pr::SparseProblem quadratics()
+{
+    const std::vector< pr::Variable > variables( 4, pr::Variable{ .name = "z" } );
+    const std::vector< pr::Constraint > constraints( 3, pr::Constraint{ .name = "c" } );
+    const auto g = []( const auto& z )
+    {
+        using T = std::remove_cvref_t< decltype( z[0] ) >;
+        return std::vector< T >{ ( z[0] * z[0] ) + ( z[1] * z[2] ) - 1.0, z[2] + z[3],
+                                 ( z[1] * z[3] ) + ( 0.5 * z[3] * z[3] ) };
+    };
+    const auto f = []( const auto& z )
+    {
+        return ( 0.5 * ( ( 2.0 * z[0] * z[0] ) + ( z[1] * z[1] ) + ( 3.0 * z[2] * z[2] ) + ( z[3] * z[3] ) ) ) +
+               ( z[0] * z[1] ) + ( 0.5 * z[2] * z[3] );
+    };
+    return pr::sparse_by_ad( variables, constraints, g, f );
+}
+
+MatrixXd full_of( const pr::SparseMatrix& lower )
+{
+    return MatrixXd( MatrixXd( lower ).selfadjointView< Eigen::Lower >() );
+}
+
+} // namespace
+
+TEST_CASE( "The Hessian by updates: each function's exact once the steps span it (Q1, Q2)", "[problem][quasi-newton]" )
+{
+    const pr::SparseProblem exact = quadratics();
+    auto counts = std::make_shared< pr::QuasiNewtonCounts >();
+    const auto p = pr::with_hessian_by_updates( exact, { .start = pr::QuasiNewtonStart::Zero }, {}, counts );
+    REQUIRE( p );
+    const VectorXd y{ { 0.5, -1.2, 2.0 } };
+    VectorXd z{ { 0.3, -0.2, 0.7, 1.1 } };
+    // At the first point, nothing learnt: W is zero.
+    const auto first = p->hessian( z, 0.7, y );
+    REQUIRE( first );
+    CHECK( first->nonZeros() == 0 );
+    // Four steps that span the unknowns: every element exact, for any weights (the multipliers' changes do not matter).
+    const MatrixXd steps{
+        { 0.4, -0.1, 0.2, 0.3 }, { 0.1, 0.5, -0.3, 0.2 }, { -0.2, 0.3, 0.6, -0.1 }, { 0.3, 0.2, 0.1, -0.7 }
+    };
+    for ( Eigen::Index k = 0; k < steps.rows(); ++k )
+    {
+        z += steps.row( k ).transpose();
+        REQUIRE( p->hessian(
+            z, 1.0 + static_cast< double >( k ), VectorXd::Constant( 3, 0.1 * static_cast< double >( k ) ) ) );
+    }
+    for ( const double sigma : { 0.7, 0.0, -2.0 } )
+    {
+        const auto w = p->hessian( z, sigma, y );
+        const auto reference = exact.hessian( z, sigma, y );
+        REQUIRE( w );
+        REQUIRE( reference );
+        CHECK( ( full_of( *w ) - full_of( *reference ) ).cwiseAbs().maxCoeff() < 1e-12 );
+    }
+    std::println( "updates: quadratics: {} updates, {} skipped", counts->updates, counts->skipped );
+    // The linear constraint's element learnt nothing: W with its weight alone is zero.
+    const auto linear = p->hessian( z, 0.0, VectorXd{ { 0.0, 3.0, 0.0 } } );
+    REQUIRE( linear );
+    CHECK( linear->nonZeros() == 0 );
+    CHECK( counts->starts == 0 );
+}
+
+TEST_CASE( "The Hessian by updates: a diagonal element's secant condition (Q3)", "[problem][quasi-newton]" )
+{
+    namespace qn = pr::detail::quasi_newton_impl;
+    // An element grown beyond `largest` keeps its diagonal.
+    qn::Element e{ .unknowns = { 1, 4 }, .b = MatrixXd{ { 2.0, 0.5 }, { 0.5, 3.0 } } };
+    qn::grow( e, { 0, 4, 7 }, 3 );
+    CHECK( e.diagonal );
+    CHECK( e.unknowns == std::vector< Eigen::Index >{ 0, 1, 4, 7 } );
+    CHECK( e.b.cols() == 1 );
+    CHECK( e.b.col( 0 ) == VectorXd{ { 0.0, 2.0, 3.0, 0.0 } } );
+    // (Q3) meets the secant condition along s.
+    const VectorXd s{ { 0.3, -0.1, 0.4, 0.2 } };
+    const VectorXd y{ { 1.0, 0.2, -0.3, 0.5 } };
+    REQUIRE( qn::update( e, s, y, 1e-8 ) );
+    CHECK( std::abs( s.dot( e.b.col( 0 ).cwiseProduct( s ) ) - s.dot( y ) ) < 1e-15 );
+    // A dense element grown keeps its entries at their unknowns.
+    qn::Element d{ .unknowns = { 2, 5 }, .b = MatrixXd{ { 1.0, 0.25 }, { 0.25, 4.0 } } };
+    qn::grow( d, { 3 }, 200 );
+    CHECK( !d.diagonal );
+    CHECK( d.b == MatrixXd{ { 1.0, 0.0, 0.25 }, { 0.0, 0.0, 0.0 }, { 0.25, 0.0, 4.0 } } );
+}
+
+TEST_CASE(
+    "The Hessian by updates: started by differences, and the solves on it", "[problem][sqp][sparse][quasi-newton]" )
+{
+    for ( const HsProblem& hs : hock_schittkowski() )
+    {
+        INFO( hs.name );
+        const auto e = hs.sparse.derivatives( hs.start );
+        REQUIRE( e );
+        std::vector< Eigen::Index > all( hs.sparse.unknowns() );
+        std::ranges::iota( all, Eigen::Index{ 0 } );
+        const pr::SparseMatrix pattern = pr::hessian_pattern( e->jacobian, all );
+        // The start: every function's Hessian by differences, so W for any weights is the exact one to the steps'
+        // error.
+        const auto started =
+            pr::with_hessian_by_updates( hs.sparse, { .start = pr::QuasiNewtonStart::Differences }, pattern );
+        REQUIRE( started );
+        const VectorXd y = VectorXd::LinSpaced( static_cast< Eigen::Index >( hs.sparse.equations() ), 0.5, 1.5 );
+        const auto w = started->hessian( hs.start, 0.7, y );
+        const auto exact = hs.sparse.hessian( hs.start, 0.7, y );
+        REQUIRE( w );
+        REQUIRE( exact );
+        const MatrixXd a = full_of( *exact );
+        CHECK( ( a - full_of( *w ) ).cwiseAbs().maxCoeff() < 1e-6 * std::max( 1.0, a.cwiseAbs().maxCoeff() ) );
+        const auto reference = pr::minimise_sparse( hs.sparse, hs.start );
+        REQUIRE( reference );
+        for ( const auto start : { pr::QuasiNewtonStart::Differences, pr::QuasiNewtonStart::Zero } )
+        {
+            const auto p = pr::with_hessian_by_updates( hs.sparse, { .start = start }, pattern );
+            REQUIRE( p );
+            const auto r = pr::minimise_sparse( *p, hs.start );
+            REQUIRE( r );
+            std::println(
+                "updates: {} from {}: f {:.9f}, {} iterations (exact {}), {}", hs.name,
+                start == pr::QuasiNewtonStart::Zero ? "zero" : "differences", r->f, r->iterations,
+                reference->iterations, pr::stop_name( r->stop ) );
+            CHECK( r->converged );
+            CHECK( ( r->z - hs.optimum ).cwiseAbs().maxCoeff() < hs.tolerance );
+        }
+    }
+}
+
+TEST_CASE(
+    "The Hessian by updates: a large objective's by its own differences", "[problem][sqp][sparse][quasi-newton]" )
+{
+    // `largest` 2: every objective of more unknowns by differences of its gradient at each new point, its constraints
+    // by the updates.
+    for ( const HsProblem& hs : hock_schittkowski() )
+    {
+        INFO( hs.name );
+        auto counts = std::make_shared< pr::QuasiNewtonCounts >();
+        const auto p = pr::with_hessian_by_updates( hs.sparse, { .largest = 2 }, {}, counts );
+        REQUIRE( p );
+        const auto r = pr::minimise_sparse( *p, hs.start );
+        REQUIRE( r );
+        std::println(
+            "updates: {} with its objective by differences: f {:.9f}, {} iterations, {} objective Hessians of {} "
+            "groups",
+            hs.name, r->f, r->iterations, counts->objectives, counts->objective_groups );
+        CHECK( r->converged );
+        CHECK( ( r->z - hs.optimum ).cwiseAbs().maxCoeff() < hs.tolerance );
+        CHECK( ( hs.name != "HS 71" || counts->objectives > 0 ) );
+    }
+}
+
+TEST_CASE(
+    "The Hessian by updates on an optimal control problem with a free duration",
+    "[problem][sqp][sparse][quasi-newton]" )
+{
+    const MinimumTime mt{ .n = 20 };
+    const pr::SparseProblem exact = mt.problem();
+    const auto reference = pr::minimise_sparse( exact, mt.start( false ) );
+    REQUIRE( reference );
+    for ( const auto start : { pr::QuasiNewtonStart::Differences, pr::QuasiNewtonStart::Zero } )
+    {
+        int derivatives = 0;
+        pr::SparseProblem counted = exact;
+        counted.derivatives = [&derivatives, d = exact.derivatives]( const VectorXd& z )
+        {
+            ++derivatives;
+            return d( z );
+        };
+        auto counts = std::make_shared< pr::QuasiNewtonCounts >();
+        const auto p = pr::with_hessian_by_updates( counted, { .start = start }, {}, counts );
+        REQUIRE( p );
+        const auto r = pr::minimise_sparse( *p, mt.start( false ) );
+        REQUIRE( r );
+        std::println(
+            "updates: minimum time from {}: T {:.9f} in {} iterations (exact {:.9f} in {}), {} Jacobians, {} updates, "
+            "{} "
+            "skipped",
+            start == pr::QuasiNewtonStart::Zero ? "zero" : "differences", r->f, r->iterations, reference->f,
+            reference->iterations, derivatives, counts->updates, counts->skipped );
+        CHECK( r->converged );
+        CHECK( std::abs( r->f - reference->f ) < 1e-8 );
+    }
+}
+
+namespace
+{
+
+// min 1/2 ( x0^2 + x1^2 ) - q0 x0 subject to x0 + x1 = q1, x1 >= q2 (0 where q has two entries): where
+// q1 - q2 > q0 - q2, x = ( q0 + q1, q1 - q0 ) / 2, lambda = ( q0 - q1 ) / 2, f* = - q0^2 / 4 + q1^2 / 4 - q0 q1 / 2;
+// else x = ( q1 - q2, q2 ) on the bound.
+pr::SparseProblem parametric( const VectorXd& q )
+{
+    std::vector< pr::Variable > variables{ { .name = "x0" }, { .name = "x1", .lower = q.size() > 2 ? q[2] : 0.0 } };
+    const std::vector< pr::Constraint > constraints{ { .name = "sum", .target = q[1], .tolerance = 1e-12 } };
+    const double q0 = q[0];
+    const auto g = []( const auto& z )
+    {
+        using T = std::remove_cvref_t< decltype( z[0] ) >;
+        return std::vector< T >{ z[0] + z[1] };
+    };
+    const auto f = [q0]( const auto& z ) { return ( 0.5 * ( ( z[0] * z[0] ) + ( z[1] * z[1] ) ) ) - ( q0 * z[0] ); };
+    return pr::sparse_by_ad( std::move( variables ), constraints, g, f );
+}
+
+} // namespace
+
+TEST_CASE(
+    "The sensitivity: a parametric QP's derivatives, range and second order (S1) to (S5)", "[problem][sensitivity]" )
+{
+    const VectorXd q{ { 0.2, 1.0 } };
+    const pr::SparseProblem p = parametric( q );
+    const auto r = pr::minimise_sparse( p, VectorXd{ { 0.0, 0.5 } } );
+    REQUIRE( r );
+    REQUIRE( r->converged );
+    const auto at = []( const VectorXd& moved ) -> std::expected< pr::SparseProblem, pr::Error >
+    { return parametric( moved ); };
+    const auto d = pr::partials_by_differences( at, q, r->z, r->multipliers, { .second = true } );
+    REQUIRE( d );
+    const auto s = pr::sensitivity( p, *r, *d );
+    REQUIRE( s );
+    std::println( "sensitivity: the QP's residual {:.1e}", s->residual );
+    CHECK( s->held.empty() );
+    CHECK( s->residual < 1e-12 );
+    const MatrixXd dz{ { 0.5, 0.5 }, { -0.5, 0.5 } };
+    CHECK( ( s->z - dz ).cwiseAbs().maxCoeff() < 1e-8 );
+    CHECK( std::abs( s->multipliers( 0, 0 ) - 0.5 ) < 1e-8 );
+    CHECK( std::abs( s->multipliers( 0, 1 ) + 0.5 ) < 1e-8 );
+    // (S3): df*/dq0 = -x0, df*/dq1 = -lambda; (S4): the Hessian of f*.
+    CHECK( std::abs( s->objective[0] + r->z[0] ) < 1e-8 );
+    CHECK( std::abs( s->objective[1] + r->multipliers[0] ) < 1e-8 );
+    const MatrixXd second{ { -0.5, -0.5 }, { -0.5, 0.5 } };
+    REQUIRE( s->second.size() == 4 );
+    CHECK( ( s->second - second ).cwiseAbs().maxCoeff() < 1e-5 );
+    // (S5): x1 reaches its bound where q1 - q0 does: q0 up by 0.8, or q1 down by 0.8; the other ways, nothing.
+    CHECK( std::abs( s->ahead.range[0] - 0.8 ) < 1e-6 );
+    CHECK( s->ahead.limit[0] == 1 );
+    CHECK( std::abs( s->behind.range[1] - 0.8 ) < 1e-6 );
+    CHECK( std::isinf( s->behind.range[0] ) );
+    CHECK( std::isinf( s->ahead.range[1] ) );
+    CHECK( s->ahead.z == s->z );
+}
+
+TEST_CASE( "The sensitivity: a weakly active bound's one-sided derivatives (S6)", "[problem][sensitivity]" )
+{
+    // At q0 = q1, x1 is on its bound with a multiplier of zero: q0 up keeps it there (x0 = q1 whatever q0), q0 down
+    // frees it ( x0, x1 ) moving by ( 1/2, -1/2 ) per unit of q0.
+    const VectorXd q{ { 1.0, 1.0 } };
+    const pr::SparseProblem p = parametric( q );
+    const auto r = pr::minimise_sparse( p, VectorXd{ { 0.0, 0.5 } } );
+    REQUIRE( r );
+    REQUIRE( r->converged );
+    const auto at = []( const VectorXd& moved ) -> std::expected< pr::SparseProblem, pr::Error >
+    { return parametric( moved ); };
+    const auto d = pr::partials_by_differences( at, q, r->z, r->multipliers );
+    REQUIRE( d );
+    const auto s = pr::sensitivity( p, *r, *d );
+    REQUIRE( s );
+    INFO( "x " << r->z.transpose() << ", lambda " << r->multipliers.transpose() << ", nu " << s->nu.transpose() );
+    REQUIRE( s->weak == std::vector< Eigen::Index >{ 1 } );
+    CHECK( s->ahead.z.col( 0 ).cwiseAbs().maxCoeff() < 1e-8 );
+    CHECK( ( s->behind.z.col( 0 ) - VectorXd{ { 0.5, -0.5 } } ).cwiseAbs().maxCoeff() < 1e-8 );
+    // q1 up frees it the other way: x1 grows; q1 down holds it.
+    CHECK( ( s->ahead.z.col( 1 ) - VectorXd{ { 0.5, 0.5 } } ).cwiseAbs().maxCoeff() < 1e-8 );
+    CHECK( ( s->behind.z.col( 1 ) - VectorXd{ { 1.0, 0.0 } } ).cwiseAbs().maxCoeff() < 1e-8 );
+}
+
+TEST_CASE(
+    "The sensitivity of an optimal control problem's optimum against its re-solves", "[problem][sqp][sensitivity]" )
+{
+    // The minimum-time double integrator's duration in the distance to go (the end's target, constraint 2): by (S3)
+    // against central differences of re-solves.
+    const MinimumTime mt{ .n = 20 };
+    const auto at = [&mt]( const VectorXd& q ) -> std::expected< pr::SparseProblem, pr::Error >
+    {
+        pr::SparseProblem p = mt.problem();
+        p.constraints[2].target = q[0];
+        return p;
+    };
+    const VectorXd q{ { 0.0 } };
+    const auto p = at( q );
+    REQUIRE( p );
+    const auto r = pr::minimise_sparse( *p, mt.start( false ) );
+    REQUIRE( r );
+    REQUIRE( r->converged );
+    const auto d = pr::partials_by_differences( at, q, r->z, r->multipliers, { .second = true } );
+    REQUIRE( d );
+    const auto s = pr::sensitivity( *p, *r, *d );
+    REQUIRE( s );
+    const double h = 1e-4;
+    const auto up = pr::minimise_sparse( *at( VectorXd{ { h } } ), r->z );
+    const auto down = pr::minimise_sparse( *at( VectorXd{ { -h } } ), r->z );
+    REQUIRE( up );
+    REQUIRE( down );
+    const double resolved = ( up->f - down->f ) / ( 2.0 * h );
+    const double curvature = ( up->f - 2.0 * r->f + down->f ) / ( h * h );
+    const VectorXd moved = ( up->z - down->z ) / ( 2.0 * h );
+    std::println(
+        "sensitivity: minimum time: dT/dd {:.9f} (re-solves {:.9f}), d2T/dd2 {:.6f} ({:.6f}), {} held, {} weak, the "
+        "range {:.3e} / {:.3e}, residual {:.1e}",
+        s->objective[0], resolved, s->second( 0, 0 ), curvature, s->held.size(), s->weak.size(), s->ahead.range[0],
+        s->behind.range[0], s->residual );
+    // The distance's target enters as -1: the duration grows with the distance to go beyond 1.
+    CHECK( std::abs( s->objective[0] - resolved ) < 1e-6 * std::abs( resolved ) + 1e-8 );
+    CHECK( std::abs( s->second( 0, 0 ) - curvature ) < 1e-3 * std::abs( curvature ) + 1e-4 );
+    CHECK( ( s->z.col( 0 ) - moved ).cwiseAbs().maxCoeff() < 1e-4 * std::max( 1.0, moved.cwiseAbs().maxCoeff() ) );
+}
+
+TEST_CASE( "The sensitivity: a parameter in a held bound", "[problem][sensitivity]" )
+{
+    // x1 held on its bound q2 (its multiplier nu = q0 - q1 + 2 q2 = 0.5): x = ( q1 - q2, q2 ), and by (S3)
+    // df*/dq2 = nu.
+    const VectorXd q{ { 1.5, 1.0, 0.0 } };
+    const pr::SparseProblem p = parametric( q );
+    const auto r = pr::minimise_sparse( p, VectorXd{ { 0.0, 0.5 } } );
+    REQUIRE( r );
+    REQUIRE( r->converged );
+    const auto at = []( const VectorXd& moved ) -> std::expected< pr::SparseProblem, pr::Error >
+    { return parametric( moved ); };
+    const auto d = pr::partials_by_differences( at, q, r->z, r->multipliers, { .second = true } );
+    REQUIRE( d );
+    REQUIRE( d->lower.size() == 6 );
+    const auto s = pr::sensitivity( p, *r, *d );
+    REQUIRE( s );
+    CHECK( s->held == std::vector< Eigen::Index >{ 1 } );
+    CHECK( s->weak.empty() );
+    const MatrixXd dz{ { 0.0, 1.0, -1.0 }, { 0.0, 0.0, 1.0 } };
+    CHECK( ( s->z - dz ).cwiseAbs().maxCoeff() < 1e-8 );
+    CHECK( std::abs( s->nu[1] - 0.5 ) < 1e-8 );
+    // f* = 1/2 ( ( q1 - q2 )^2 + q2^2 ) - q0 ( q1 - q2 ): its gradient ( -1, -0.5, 0.5 ) and Hessian.
+    CHECK( ( s->objective - VectorXd{ { -1.0, -0.5, 0.5 } } ).cwiseAbs().maxCoeff() < 1e-8 );
+    const MatrixXd second{ { 0.0, -1.0, 1.0 }, { -1.0, 1.0, -1.0 }, { 1.0, -1.0, 2.0 } };
+    CHECK( ( s->second - second ).cwiseAbs().maxCoeff() < 1e-5 );
+    // The bound's multiplier reaches zero where q0 falls by 0.5 or q1 rises by 0.5 (q2 moves x1 with it: rises by 0.25
+    // before nu = q0 - q1 + 2 q2 ... the other way: falls by 0.25).
+    CHECK( std::abs( s->behind.range[0] - 0.5 ) < 1e-6 );
+    CHECK( std::abs( s->ahead.range[1] - 0.5 ) < 1e-6 );
+    CHECK( std::abs( s->behind.range[2] - 0.25 ) < 1e-6 );
+    CHECK( std::isinf( s->ahead.range[2] ) );
+}

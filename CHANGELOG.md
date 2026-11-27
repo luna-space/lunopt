@@ -1,0 +1,107 @@
+# Changelog
+
+Every version of LUNOPT, the newest first. The equations are those of [docs/algorithm.md](docs/algorithm.md). The
+versions up to 0.13.0 were internal, before LUNOPT was published under the Mozilla Public License 2.0; they are listed
+for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
+solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
+
+## 0.14.0 (2026-11-27)
+
+The first public release; the algorithm is 0.13.0's.
+
+
+- Published under the Mozilla Public License 2.0; the third-party notices and the licences' texts in
+  `THIRD_PARTY_NOTICES.md` and `licenses/`.
+- `docs/algorithm.md`, the algorithm with LUNOPT's own equations, which the code's comments cite.
+- The benchmarks' records hold a solver's version, not a path of the machine they ran on.
+- The benchmarks in public form (`docs/benchmarks.md`): the harness's paths configurable (`LUNOPT_CUTEST_ROOT`,
+  `LUNOPT_IPOPT_ROOT`), problems at a SIF size of one's choosing (`NAME@PARAMETER=VALUE`), another solver added from
+  outside (`bench/extra.hpp`), and T2, large and sparse problems at about 10^3 and 10^4 unknowns (LUNOPT 99 of 128,
+  IPOPT 118).
+- `cmake --install` and `find_package( lunopt )`; the Python package's `pyproject.toml` and Linux wheels.
+
+## 0.13.0 (2026-11-27)
+
+- **The quasi-Newton Hessian** (`quasi_newton.hpp`, `with_hessian_by_updates`; Python `method="quasi-newton"`): one
+  symmetric rank-one element a function (Q1), (Q2), for problems whose evaluations are dear (single and multiple
+  shooting); a large objective by differences of its own gradient, a large constraint's diagonal by (Q3); the elements
+  started at zero or by one round of differences.
+- **An optimum's parametric sensitivity** (`sensitivity.hpp`; Python `lunopt.sensitivity`): the derivatives of the
+  answer, its multipliers and its objective with respect to the problem's parameters (S1) to (S4), the ranges over
+  which the active set holds (S5), one-sided derivatives at weakly active bounds (S6), the parameters' partials by
+  differences where the user gives none.
+- The solves of the default methods are unchanged.
+
+## 0.12.0 (2026-11-27)
+
+- **The feasibility fallback** (on by default): where the iterations end without converging, the answer is that of
+  feasibility-keeping iterations (20) from the best feasible point met, or from a feasible point sought from the start
+  (19); a solve once feasible never ends worse than its best feasible point. A new stop, `Feasible`. T1 611.
+
+## 0.11.0 (2026-11-26)
+
+- The second-order corrections (14) and the projection (15) keep the bounds the QP holds: near a bang-bang solution
+  they no longer lift controls off their bounds. CUTEst's optimal control problems three times faster; T1 603.
+
+## 0.10.0 (2026-11-26)
+
+- **The Hessian by differences** (`differences.hpp`, `with_hessian_by_differences`; Python `method="differences"`):
+  Powell and Toint's symmetric groups (D2), central steps by default, a pattern from the first derivatives' structure
+  (D3) checked at the first Hessian (D4), for problems with exact first derivatives alone.
+
+## 0.9.0 (2026-11-25)
+
+- **The Python bindings** (`lunopt`, nanobind): the sparse and the dense SQP on problems given as Python functions;
+  **the pygmo algorithm** `lunopt.sqp`.
+
+## 0.8.0 (2026-11-25)
+
+- The bounds' interior point centred at its start (every product of a slack and its multiplier at 0.1) and ended at
+  its active set (10). T0 110, T1 598.
+
+## 0.7.0 (2026-11-25)
+
+- The QP on the bounds the last one held, by one factor (9), before the interior point; exact multipliers. T0 105,
+  T1 573.
+
+## 0.6.1 (2026-11-25)
+
+- The KKT factor's ordering and elimination tree once a system (7): the same iterations to the bit, the factors in a
+  third of the time.
+
+## 0.6.0 (2026-11-25)
+
+- The interior point's regularisation floored by the trust region only once a restoration has failed (10), (16). T1
+  563.
+
+## 0.5.0 (2026-11-25)
+
+- The interior point's regularisation from the trust region's on retries at points that do not meet the constraints.
+  T1 564.
+
+## 0.4.1 (2026-11-25)
+
+- The restoration's own violation held below a tenth of the main iterations' at the stall (16).
+
+## 0.4.0 (2026-11-25)
+
+- **The filter line search** (12), (13) in place of the l1 merit and its penalty in the sparse SQP. T1 559.
+
+## 0.3.0 (2026-11-24)
+
+- **The feasibility restoration** (16) where the iterations stall at a point that does not meet the constraints; a new
+  stop, `Infeasible`. T0 101, T1 545.
+
+## 0.2.0 (2026-11-24)
+
+- Why a solve stopped (`SqpStop`) and what it counted (`SqpCounters`); the benchmarks' harness on CUTEst (`bench/`).
+  T0 98, T1 531.
+
+## 0.1.1 (2026-11-24)
+
+- `lunopt::with_error`.
+
+## 0.1.0 (2026-11-24)
+
+- The first version: the sparse SQP with the exact Hessian, the dense SQP, the dense QP, the dense solver, the
+  diagnosis, the dual numbers and the automatic differentiation, extracted from Luna Space's flight dynamics engine.

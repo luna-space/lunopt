@@ -1,0 +1,898 @@
+[
+ {
+  "name": "CAMSHAPE@N=800",
+  "problem": "CAMSHAPE",
+  "family": "COPS",
+  "n": 800,
+  "m": 1603
+ },
+ {
+  "name": "CATMIX@NH=400",
+  "problem": "CATMIX",
+  "family": "COPS",
+  "n": 1203,
+  "m": 800
+ },
+ {
+  "name": "CATMIX@NH=3000",
+  "problem": "CATMIX",
+  "family": "COPS",
+  "n": 9003,
+  "m": 6000
+ },
+ {
+  "name": "CHAIN@NH=400",
+  "problem": "CHAIN",
+  "family": "COPS",
+  "n": 802,
+  "m": 401
+ },
+ {
+  "name": "CHANNEL@NH=100,NC=2",
+  "problem": "CHANNEL",
+  "family": "COPS",
+  "n": 1400,
+  "m": 1398
+ },
+ {
+  "name": "CHANNEL@NH=400,NC=4",
+  "problem": "CHANNEL",
+  "family": "COPS",
+  "n": 9600,
+  "m": 9598
+ },
+ {
+  "name": "ELEC@NP=200",
+  "problem": "ELEC",
+  "family": "COPS",
+  "n": 600,
+  "m": 200
+ },
+ {
+  "name": "GASOIL@NH=50",
+  "problem": "GASOIL",
+  "family": "COPS",
+  "n": 1303,
+  "m": 1298
+ },
+ {
+  "name": "GASOIL@NH=400",
+  "problem": "GASOIL",
+  "family": "COPS",
+  "n": 10403,
+  "m": 10398
+ },
+ {
+  "name": "GLIDER@NH=100",
+  "problem": "GLIDER",
+  "family": "COPS",
+  "n": 1314,
+  "m": 1208
+ },
+ {
+  "name": "GLIDER@NH=400",
+  "problem": "GLIDER",
+  "family": "COPS",
+  "n": 5214,
+  "m": 4808
+ },
+ {
+  "name": "MARINE@NH=25,NC=1",
+  "problem": "MARINE",
+  "family": "COPS",
+  "n": 815,
+  "m": 792
+ },
+ {
+  "name": "METHANOL@NH=50,NC=1",
+  "problem": "METHANOL",
+  "family": "COPS",
+  "n": 605,
+  "m": 597
+ },
+ {
+  "name": "METHANOL@NH=200,NC=3",
+  "problem": "METHANOL",
+  "family": "COPS",
+  "n": 6005,
+  "m": 5997
+ },
+ {
+  "name": "MINSURFO@NX=25,NY=25",
+  "problem": "MINSURFO",
+  "family": "COPS",
+  "n": 731,
+  "m": 0
+ },
+ {
+  "name": "MINSURFO@NX=100,NY=100",
+  "problem": "MINSURFO",
+  "family": "COPS",
+  "n": 10406,
+  "m": 0
+ },
+ {
+  "name": "PINENE@NH=50,NC=2",
+  "problem": "PINENE",
+  "family": "COPS",
+  "n": 1555,
+  "m": 1545
+ },
+ {
+  "name": "PINENE@NH=100,NC=3",
+  "problem": "PINENE",
+  "family": "COPS",
+  "n": 4405,
+  "m": 4395
+ },
+ {
+  "name": "ROBOTARM@NH=100",
+  "problem": "ROBOTARM",
+  "family": "COPS",
+  "n": 1112,
+  "m": 802
+ },
+ {
+  "name": "ROBOTARM@NH=400",
+  "problem": "ROBOTARM",
+  "family": "COPS",
+  "n": 4412,
+  "m": 3202
+ },
+ {
+  "name": "ROCKET@NH=200",
+  "problem": "ROCKET",
+  "family": "COPS",
+  "n": 1207,
+  "m": 1002
+ },
+ {
+  "name": "STEERING@NH=200",
+  "problem": "STEERING",
+  "family": "COPS",
+  "n": 1006,
+  "m": 800
+ },
+ {
+  "name": "TORSION1@Q=16",
+  "problem": "TORSION1",
+  "family": "COPS",
+  "n": 1024,
+  "m": 0
+ },
+ {
+  "name": "TORSION1@Q=50",
+  "problem": "TORSION1",
+  "family": "COPS",
+  "n": 10000,
+  "m": 0
+ },
+ {
+  "name": "LUKVLE1@N=1000",
+  "problem": "LUKVLE1",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 998
+ },
+ {
+  "name": "LUKVLE1@N=10000",
+  "problem": "LUKVLE1",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 9998
+ },
+ {
+  "name": "LUKVLE10@N=1000",
+  "problem": "LUKVLE10",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 998
+ },
+ {
+  "name": "LUKVLE10@N=10000",
+  "problem": "LUKVLE10",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 9998
+ },
+ {
+  "name": "LUKVLE11@N=998",
+  "problem": "LUKVLE11",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 998,
+  "m": 664
+ },
+ {
+  "name": "LUKVLE11@N=9998",
+  "problem": "LUKVLE11",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9998,
+  "m": 6664
+ },
+ {
+  "name": "LUKVLE12@N=997",
+  "problem": "LUKVLE12",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 997,
+  "m": 747
+ },
+ {
+  "name": "LUKVLE12@N=9997",
+  "problem": "LUKVLE12",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9997,
+  "m": 7497
+ },
+ {
+  "name": "LUKVLE13@N=998",
+  "problem": "LUKVLE13",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 998,
+  "m": 664
+ },
+ {
+  "name": "LUKVLE13@N=9998",
+  "problem": "LUKVLE13",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9998,
+  "m": 6664
+ },
+ {
+  "name": "LUKVLE14@N=998",
+  "problem": "LUKVLE14",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 998,
+  "m": 664
+ },
+ {
+  "name": "LUKVLE14@N=9998",
+  "problem": "LUKVLE14",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9998,
+  "m": 6664
+ },
+ {
+  "name": "LUKVLE15@N=997",
+  "problem": "LUKVLE15",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 997,
+  "m": 747
+ },
+ {
+  "name": "LUKVLE15@N=9997",
+  "problem": "LUKVLE15",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9997,
+  "m": 7497
+ },
+ {
+  "name": "LUKVLE16@N=997",
+  "problem": "LUKVLE16",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 997,
+  "m": 747
+ },
+ {
+  "name": "LUKVLE16@N=9997",
+  "problem": "LUKVLE16",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9997,
+  "m": 7497
+ },
+ {
+  "name": "LUKVLE17@N=997",
+  "problem": "LUKVLE17",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 997,
+  "m": 747
+ },
+ {
+  "name": "LUKVLE17@N=9997",
+  "problem": "LUKVLE17",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9997,
+  "m": 7497
+ },
+ {
+  "name": "LUKVLE18@N=997",
+  "problem": "LUKVLE18",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 997,
+  "m": 747
+ },
+ {
+  "name": "LUKVLE18@N=9997",
+  "problem": "LUKVLE18",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9997,
+  "m": 7497
+ },
+ {
+  "name": "LUKVLE2@N=1000",
+  "problem": "LUKVLE2",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 499
+ },
+ {
+  "name": "LUKVLE2@N=10000",
+  "problem": "LUKVLE2",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 4999
+ },
+ {
+  "name": "LUKVLE3@N=1000",
+  "problem": "LUKVLE3",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 2
+ },
+ {
+  "name": "LUKVLE3@N=10000",
+  "problem": "LUKVLE3",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 2
+ },
+ {
+  "name": "LUKVLE4@N=1000",
+  "problem": "LUKVLE4",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 499
+ },
+ {
+  "name": "LUKVLE4@N=10000",
+  "problem": "LUKVLE4",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 4999
+ },
+ {
+  "name": "LUKVLE5@N=1000",
+  "problem": "LUKVLE5",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1002,
+  "m": 996
+ },
+ {
+  "name": "LUKVLE5@N=10000",
+  "problem": "LUKVLE5",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10002,
+  "m": 9996
+ },
+ {
+  "name": "LUKVLE6@N=999",
+  "problem": "LUKVLE6",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 999,
+  "m": 499
+ },
+ {
+  "name": "LUKVLE6@N=9999",
+  "problem": "LUKVLE6",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9999,
+  "m": 4999
+ },
+ {
+  "name": "LUKVLE7@N=1000",
+  "problem": "LUKVLE7",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 4
+ },
+ {
+  "name": "LUKVLE7@N=10000",
+  "problem": "LUKVLE7",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 4
+ },
+ {
+  "name": "LUKVLE8@N=1000",
+  "problem": "LUKVLE8",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 998
+ },
+ {
+  "name": "LUKVLE8@N=10000",
+  "problem": "LUKVLE8",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 9998
+ },
+ {
+  "name": "LUKVLE9@N=1000",
+  "problem": "LUKVLE9",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 6
+ },
+ {
+  "name": "LUKVLE9@N=10000",
+  "problem": "LUKVLE9",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 6
+ },
+ {
+  "name": "LUKVLI1@N=1000",
+  "problem": "LUKVLI1",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 998
+ },
+ {
+  "name": "LUKVLI1@N=10000",
+  "problem": "LUKVLI1",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 9998
+ },
+ {
+  "name": "LUKVLI10@N=1000",
+  "problem": "LUKVLI10",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 998
+ },
+ {
+  "name": "LUKVLI10@N=10000",
+  "problem": "LUKVLI10",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 9998
+ },
+ {
+  "name": "LUKVLI11@N=998",
+  "problem": "LUKVLI11",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 998,
+  "m": 664
+ },
+ {
+  "name": "LUKVLI11@N=9998",
+  "problem": "LUKVLI11",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9998,
+  "m": 6664
+ },
+ {
+  "name": "LUKVLI12@N=997",
+  "problem": "LUKVLI12",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 997,
+  "m": 747
+ },
+ {
+  "name": "LUKVLI12@N=9997",
+  "problem": "LUKVLI12",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9997,
+  "m": 7497
+ },
+ {
+  "name": "LUKVLI13@N=998",
+  "problem": "LUKVLI13",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 998,
+  "m": 664
+ },
+ {
+  "name": "LUKVLI13@N=9998",
+  "problem": "LUKVLI13",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9998,
+  "m": 6664
+ },
+ {
+  "name": "LUKVLI14@N=998",
+  "problem": "LUKVLI14",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 998,
+  "m": 664
+ },
+ {
+  "name": "LUKVLI14@N=9998",
+  "problem": "LUKVLI14",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9998,
+  "m": 6664
+ },
+ {
+  "name": "LUKVLI15@N=997",
+  "problem": "LUKVLI15",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 997,
+  "m": 747
+ },
+ {
+  "name": "LUKVLI15@N=9997",
+  "problem": "LUKVLI15",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9997,
+  "m": 7497
+ },
+ {
+  "name": "LUKVLI16@N=997",
+  "problem": "LUKVLI16",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 997,
+  "m": 747
+ },
+ {
+  "name": "LUKVLI16@N=9997",
+  "problem": "LUKVLI16",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9997,
+  "m": 7497
+ },
+ {
+  "name": "LUKVLI17@N=997",
+  "problem": "LUKVLI17",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 997,
+  "m": 747
+ },
+ {
+  "name": "LUKVLI17@N=9997",
+  "problem": "LUKVLI17",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9997,
+  "m": 7497
+ },
+ {
+  "name": "LUKVLI18@N=997",
+  "problem": "LUKVLI18",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 997,
+  "m": 747
+ },
+ {
+  "name": "LUKVLI18@N=9997",
+  "problem": "LUKVLI18",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9997,
+  "m": 7497
+ },
+ {
+  "name": "LUKVLI2@N=1000",
+  "problem": "LUKVLI2",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 499
+ },
+ {
+  "name": "LUKVLI2@N=10000",
+  "problem": "LUKVLI2",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 4999
+ },
+ {
+  "name": "LUKVLI3@N=1000",
+  "problem": "LUKVLI3",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 2
+ },
+ {
+  "name": "LUKVLI3@N=10000",
+  "problem": "LUKVLI3",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 2
+ },
+ {
+  "name": "LUKVLI4@N=1000",
+  "problem": "LUKVLI4",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 499
+ },
+ {
+  "name": "LUKVLI4@N=10000",
+  "problem": "LUKVLI4",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 4999
+ },
+ {
+  "name": "LUKVLI5@N=1000",
+  "problem": "LUKVLI5",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1002,
+  "m": 996
+ },
+ {
+  "name": "LUKVLI5@N=10000",
+  "problem": "LUKVLI5",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10002,
+  "m": 9996
+ },
+ {
+  "name": "LUKVLI6@N=999",
+  "problem": "LUKVLI6",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 999,
+  "m": 499
+ },
+ {
+  "name": "LUKVLI6@N=9999",
+  "problem": "LUKVLI6",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 9999,
+  "m": 4999
+ },
+ {
+  "name": "LUKVLI7@N=1000",
+  "problem": "LUKVLI7",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 4
+ },
+ {
+  "name": "LUKVLI7@N=10000",
+  "problem": "LUKVLI7",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 4
+ },
+ {
+  "name": "LUKVLI8@N=1000",
+  "problem": "LUKVLI8",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 998
+ },
+ {
+  "name": "LUKVLI8@N=10000",
+  "problem": "LUKVLI8",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 9998
+ },
+ {
+  "name": "LUKVLI9@N=1000",
+  "problem": "LUKVLI9",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 1000,
+  "m": 6
+ },
+ {
+  "name": "LUKVLI9@N=10000",
+  "problem": "LUKVLI9",
+  "family": "Luk\u0161an\u2013Vl\u010dek",
+  "n": 10000,
+  "m": 6
+ },
+ {
+  "name": "CLNLBEAM@NI=500",
+  "problem": "CLNLBEAM",
+  "family": "optimal control",
+  "n": 1503,
+  "m": 1000
+ },
+ {
+  "name": "CLNLBEAM@NI=2000",
+  "problem": "CLNLBEAM",
+  "family": "optimal control",
+  "n": 6003,
+  "m": 4000
+ },
+ {
+  "name": "CORKSCRW@T=100",
+  "problem": "CORKSCRW",
+  "family": "optimal control",
+  "n": 906,
+  "m": 700
+ },
+ {
+  "name": "CORKSCRW@T=1000",
+  "problem": "CORKSCRW",
+  "family": "optimal control",
+  "n": 9006,
+  "m": 7000
+ },
+ {
+  "name": "DTOC1L@N=50,NX=5,NY=10",
+  "problem": "DTOC1L",
+  "family": "optimal control",
+  "n": 745,
+  "m": 490
+ },
+ {
+  "name": "DTOC1L@N=500,NX=5,NY=10",
+  "problem": "DTOC1L",
+  "family": "optimal control",
+  "n": 7495,
+  "m": 4990
+ },
+ {
+  "name": "DTOC1NA@N=50,NX=5,NY=10",
+  "problem": "DTOC1NA",
+  "family": "optimal control",
+  "n": 745,
+  "m": 490
+ },
+ {
+  "name": "DTOC1NA@N=500,NX=5,NY=10",
+  "problem": "DTOC1NA",
+  "family": "optimal control",
+  "n": 7495,
+  "m": 4990
+ },
+ {
+  "name": "DTOC1NB@N=50,NX=5,NY=10",
+  "problem": "DTOC1NB",
+  "family": "optimal control",
+  "n": 745,
+  "m": 490
+ },
+ {
+  "name": "DTOC1NB@N=500,NX=5,NY=10",
+  "problem": "DTOC1NB",
+  "family": "optimal control",
+  "n": 7495,
+  "m": 4990
+ },
+ {
+  "name": "DTOC1NC@N=50,NX=5,NY=10",
+  "problem": "DTOC1NC",
+  "family": "optimal control",
+  "n": 745,
+  "m": 490
+ },
+ {
+  "name": "DTOC1NC@N=500,NX=5,NY=10",
+  "problem": "DTOC1NC",
+  "family": "optimal control",
+  "n": 7495,
+  "m": 4990
+ },
+ {
+  "name": "DTOC1ND@N=50,NX=5,NY=10",
+  "problem": "DTOC1ND",
+  "family": "optimal control",
+  "n": 745,
+  "m": 490
+ },
+ {
+  "name": "DTOC1ND@N=500,NX=5,NY=10",
+  "problem": "DTOC1ND",
+  "family": "optimal control",
+  "n": 7495,
+  "m": 4990
+ },
+ {
+  "name": "DTOC2@N=50,NX=5,NY=10",
+  "problem": "DTOC2",
+  "family": "optimal control",
+  "n": 745,
+  "m": 490
+ },
+ {
+  "name": "DTOC2@N=500,NX=5,NY=10",
+  "problem": "DTOC2",
+  "family": "optimal control",
+  "n": 7495,
+  "m": 4990
+ },
+ {
+  "name": "DTOC3@N=500",
+  "problem": "DTOC3",
+  "family": "optimal control",
+  "n": 1499,
+  "m": 998
+ },
+ {
+  "name": "DTOC3@N=1500",
+  "problem": "DTOC3",
+  "family": "optimal control",
+  "n": 4499,
+  "m": 2998
+ },
+ {
+  "name": "DTOC4@N=500",
+  "problem": "DTOC4",
+  "family": "optimal control",
+  "n": 1499,
+  "m": 998
+ },
+ {
+  "name": "DTOC4@N=1500",
+  "problem": "DTOC4",
+  "family": "optimal control",
+  "n": 4499,
+  "m": 2998
+ },
+ {
+  "name": "DTOC5@N=500",
+  "problem": "DTOC5",
+  "family": "optimal control",
+  "n": 999,
+  "m": 499
+ },
+ {
+  "name": "DTOC5@N=5000",
+  "problem": "DTOC5",
+  "family": "optimal control",
+  "n": 9999,
+  "m": 4999
+ },
+ {
+  "name": "DTOC6@N=501",
+  "problem": "DTOC6",
+  "family": "optimal control",
+  "n": 1001,
+  "m": 500
+ },
+ {
+  "name": "DTOC6@N=5001",
+  "problem": "DTOC6",
+  "family": "optimal control",
+  "n": 10001,
+  "m": 5000
+ },
+ {
+  "name": "OPTCDEG2@T=400",
+  "problem": "OPTCDEG2",
+  "family": "optimal control",
+  "n": 1202,
+  "m": 800
+ },
+ {
+  "name": "OPTCDEG2@T=1500",
+  "problem": "OPTCDEG2",
+  "family": "optimal control",
+  "n": 4502,
+  "m": 3000
+ },
+ {
+  "name": "OPTCDEG3@T=400",
+  "problem": "OPTCDEG3",
+  "family": "optimal control",
+  "n": 1202,
+  "m": 800
+ },
+ {
+  "name": "OPTCDEG3@T=1500",
+  "problem": "OPTCDEG3",
+  "family": "optimal control",
+  "n": 4502,
+  "m": 3000
+ },
+ {
+  "name": "OPTCTRL3@T=400",
+  "problem": "OPTCTRL3",
+  "family": "optimal control",
+  "n": 1202,
+  "m": 800
+ },
+ {
+  "name": "OPTCTRL3@T=1500",
+  "problem": "OPTCTRL3",
+  "family": "optimal control",
+  "n": 4502,
+  "m": 3000
+ },
+ {
+  "name": "OPTCTRL6@T=400",
+  "problem": "OPTCTRL6",
+  "family": "optimal control",
+  "n": 1202,
+  "m": 800
+ },
+ {
+  "name": "OPTCTRL6@T=1500",
+  "problem": "OPTCTRL6",
+  "family": "optimal control",
+  "n": 4502,
+  "m": 3000
+ }
+]
