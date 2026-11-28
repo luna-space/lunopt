@@ -3,7 +3,7 @@
 LUNOPT, the Lightweight Unified Nonlinear OPTimiser, minimises a smooth objective subject to smooth equality
 constraints and bounds. This document is its algorithm, with the equations the code's comments cite by number: (1) to
 (28) here, (D1) to (D4) for the Hessian by differences, (Q1) to (Q3) for the quasi-Newton Hessian and (S1) to (S6) for
-the sensitivity. It describes LUNOPT 0.15.0.
+the sensitivity. It describes LUNOPT 0.16.0.
 
 LUNOPT holds:
 

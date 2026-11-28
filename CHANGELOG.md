@@ -5,7 +5,10 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
-## Unreleased
+## 0.16.0 (2026-11-28)
+
+Feasible answers: a time limit answered by the best feasible point met, and the unknowns of large starts scaled by
+their size. On T1 751 of 797 runs end at a feasible point (0.15.0: 728; IPOPT 3.13.3 726); T0 113, T1 662.
 
 - **A time limit** (the option `max_seconds`, none by default; the sparse SQP): the iterations end at the first one
   begun after it, the restoration's and the fallback's with them, and the answer is the best feasible point met where
