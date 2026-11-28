@@ -346,6 +346,7 @@ def minimise(
     optimality: float = 1e-6,
     step_tolerance: float = 1e-9,
     objective_scale: float = 0.0,
+    scale_large_starts: float = 1e5,
     negligible: float = 0.0,
     warm: bool = False,
     max_halvings: int = 30,
@@ -363,8 +364,9 @@ def minimise(
         propagations), "bfgs" (the dense SQP with a damped BFGS matrix, for small problems) or "auto" (exact where the
         problem has a Hessian, else differences).
     max_iterations, optimality (the relative stationarity of the convergence test), step_tolerance (a step this small
-        in the unknowns' scales is no step), objective_scale (0: | f | at the start), negligible, warm, max_halvings:
-        the solver's options (lunopt::SqpOptions). fallback: where the sparse SQP ends without converging, the
+        in the unknowns' scales is no step), objective_scale (0: | f | at the start), scale_large_starts (the sparse
+        SQP: an unknown of scale 1 whose start is at least this in size takes that size as its scale; inf: never),
+        negligible, warm, max_halvings: the solver's options (lunopt::SqpOptions). fallback: where the sparse SQP ends without converging, the
         feasibility fallback (its best feasible point met kept, or one sought from x0; then iterations that keep the
         constraints met: stop "feasible" where they do not converge). central: the differences central (two gradients a group, about
         1e-11 of the entries; False: forward, one a group, about 1e-8). quasi_newton_start: the quasi-Newton's first
@@ -387,6 +389,7 @@ def minimise(
         optimality=optimality,
         step_tolerance=step_tolerance,
         objective_scale=objective_scale,
+        scale_large_starts=scale_large_starts,
         negligible=negligible,
         warm=warm,
         max_halvings=max_halvings,

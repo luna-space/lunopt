@@ -5,6 +5,15 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
+## Unreleased
+
+- **Unknowns of large starts scaled by their size** (2): an unknown left at scale 1 whose start is at least 10^5 in size
+  takes that size as its scale (the option `scale_large_starts`; infinity: never). Unscaled, the static
+  regularisation (7) held such an unknown to a few units an iteration where the objective is linear along it (CUTEst's
+  HYDROELS, 4 % short of its optimum after 3000 iterations; now within 2·10^-9 of IPOPT's objective in one). Smaller
+  sizes and a given scale are left alone, and a problem without such an unknown is solved as before. T0 113 (HS54,
+  HS85, HS109), T1 662 (HS54, HS109, SMMPSF; none lost), T1c and T2 as before.
+
 ## 0.15.0 (2026-11-28)
 
 Inequalities and bounds: the convergence test's complementarity, the KKT system's regularisation at degenerate active

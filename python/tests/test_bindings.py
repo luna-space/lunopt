@@ -397,6 +397,26 @@ class FunctionsTest(unittest.TestCase):
         np.testing.assert_allclose(r.x, [1.0, 1.0], atol=1e-6)
         self.assertEqual(r.c.size, 0)
 
+    def test_a_large_start_scaled(self):
+        # min ( x0 - 4e5 )^2 / 1e10 + ( x1 - 1 )^2  s.t.  x0 / 1e5 + x1 = 5: ( 4e5, 1 ). x0 from 2e5 at scale 1 takes
+        # its start's size as its scale (scale_large_starts); unscaled, it crawls (the C++ test of the same problem).
+        p = lunopt.Problem(
+            objective=lambda x: (x[0] - 4e5) ** 2 / 1e10 + (x[1] - 1) ** 2,
+            gradient=lambda x: np.array([2 * (x[0] - 4e5) / 1e10, 2 * (x[1] - 1)]),
+            constraints=lambda x: [x[0] / 1e5 + x[1]],
+            jacobian=lambda x: np.array([[1e-5, 1.0]]),
+            hessian=lambda x, s, y: s * np.diag([2e-10, 2.0]),
+            lower=[1e5, -np.inf],
+            upper=[1e6, np.inf],
+            constraint_lower=[5.0],
+            constraint_upper=[5.0],
+            tolerance=1e-10,
+        )
+        r = lunopt.minimise(p, [2e5, 3.0])
+        self.assertTrue(r.converged, r.stop)
+        np.testing.assert_allclose(r.x, [4e5, 1.0], atol=1e-3)
+        self.assertFalse(lunopt.minimise(p, [2e5, 3.0], scale_large_starts=math.inf).converged)
+
 
 
 class ReadmeExamplesTest(unittest.TestCase):

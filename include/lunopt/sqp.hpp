@@ -121,6 +121,10 @@ struct SqpOptions
     double optimality{ 1e-6 };     // (17): the scaled stationarity, relative to the scaled gradient's size
     double step_tolerance{ 1e-9 }; // (17): a step this small, in units of the unknowns' scales, is no step
     double objective_scale{ 0.0 }; // f is divided by it; 0: | f | at the start, 1 where that is 0
+    // (2), the sparse SQP only: an unknown left at scale 1 whose start (within its bounds) is at least this in size
+    // takes that size as its scale; infinity: never. An unknown of 7e5 at scale 1 moved about 5 an iteration where the
+    // objective is linear along it, the static regularisation (7) then a trust region (CUTEst's HYDROELS).
+    double scale_large_starts{ 1e5 };
     // (17): a point that meets the constraints is done when its step's predicted decrease of the merit is below this
     // share of the merit, where the evaluations cannot resolve more (propagated finite burns, for instance: targets
     // scaled by tolerances of 1e-8 rad from propagations to 1e-12 leave the merit 1e-9 of noise, and a step taken in

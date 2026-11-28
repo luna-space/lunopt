@@ -54,6 +54,15 @@ benchmarks the problems with many inequalities are where LUNOPT is weakest (docs
 (3)  c_i = r_i ( g_i − t_i ),   r_i = 1 / max_j | ∂g_i / ∂ẑ_j |  at the start   (1 where the row is empty)
 ```
 
+**Large starts.** An unknown whose scale is left at 1 and whose start (within its bounds) is at least `10^5` in size
+takes that size as its scale (the option `scale_large_starts`; infinity: never). The solver's absolute quantities, the
+static regularisation (7) above all, assume unknowns of about unit size in their scales. Unscaled, an unknown of `7·10^5`
+along which the objective is linear moved about 5 an iteration: its scaled gradient was `5·10^-8`, and the
+regularisation `10^-8` acted as a trust region of that length (CUTEst's HYDROELS, three thousand iterations short of
+its optimum; scaled, one). A smaller size is left alone: from `10^3` or `10^4` on, the rescaled control problems and
+QPs lost more than they gained. The bounds' range is no guide: it rescaled QPs whose unknowns move a small part of it,
+and they ran out of time. A size the problem gives is never changed.
+
 The constraints' factors `r` are fixed for a solve. They weigh the constraints as the algorithm sees them, as IPOPT
 and WORHP scale them; the tolerances only say when a constraint is met. (Scaling by the tolerances instead, as the
 dense SQP does, makes a constraint with a tight tolerance dominate every merit: a defect of a collocation 10^-8 off,

@@ -2548,11 +2548,41 @@ inline std::expected< SqpResult, Error > solve(
     return out;
 }
 
+// (2): the problem with its unknowns left at scale 1 whose start (within their bounds) is at least `from` in size
+// scaled by that size (the option scale_large_starts); none where no unknown is, the problem then solved as it is.
+[[nodiscard]] inline std::optional< SparseProblem > large_starts_scaled(
+    const SparseProblem& p, const Eigen::VectorXd& z, double from )
+{
+    std::optional< SparseProblem > out;
+    if ( !( from < std::numeric_limits< double >::infinity() ) ||
+         z.size() != static_cast< Eigen::Index >( p.unknowns() ) )
+    {
+        return out;
+    }
+    for ( std::size_t j = 0; j < p.variables.size(); ++j )
+    {
+        const Variable& v = p.variables[j];
+        const double size =
+            std::fabs( std::fmax( v.lower, std::fmin( z[static_cast< Eigen::Index >( j )], v.upper ) ) );
+        if ( v.scale != 1.0 || !( size >= from ) || !std::isfinite( size ) )
+        {
+            continue;
+        }
+        if ( !out )
+        {
+            out = p;
+        }
+        out->variables[j].scale = size;
+    }
+    return out;
+}
+
 } // namespace detail::sparse_sqp_impl
 
-// Minimises the problem's objective subject to its constraints and bounds, from z (projected onto the bounds); where
-// the iterations stall at a point that does not meet the constraints, a feasibility restoration (docs/algorithm.md
-// (16)); where they end without converging, the feasibility fallback ((19), (20)).
+// Minimises the problem's objective subject to its constraints and bounds, from z (projected onto the bounds; the
+// unknowns of large starts scaled first, docs/algorithm.md (2)); where the iterations stall at a point that does not
+// meet the constraints, a feasibility restoration (16); where they end without converging, the feasibility fallback
+// ((19), (20)).
 [[nodiscard]] inline std::expected< SqpResult, Error > minimise_sparse(
     const SparseProblem& p, const Eigen::VectorXd& z, const SqpOptions& options = {} )
 {
@@ -2562,6 +2592,10 @@ inline std::expected< SqpResult, Error > solve(
         return std::move( *other );
     }
 #endif
+    if ( const auto scaled = detail::sparse_sqp_impl::large_starts_scaled( p, z, options.scale_large_starts ) )
+    {
+        return detail::sparse_sqp_impl::solve( *scaled, z, options, {} );
+    }
     return detail::sparse_sqp_impl::solve( p, z, options, {} );
 }
 

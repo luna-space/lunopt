@@ -564,6 +564,7 @@ void bind_types( nb::module_& m )
         .def_rw( "optimality", &lunopt::SqpOptions::optimality )
         .def_rw( "step_tolerance", &lunopt::SqpOptions::step_tolerance )
         .def_rw( "objective_scale", &lunopt::SqpOptions::objective_scale )
+        .def_rw( "scale_large_starts", &lunopt::SqpOptions::scale_large_starts )
         .def_rw( "negligible", &lunopt::SqpOptions::negligible )
         .def_rw( "warm", &lunopt::SqpOptions::warm )
         .def_rw( "fallback", &lunopt::SqpOptions::fallback );

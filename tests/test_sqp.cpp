@@ -750,6 +750,67 @@ TEST_CASE( "The KKT system's second block's regularisation for the multipliers' 
     CHECK( impl::Kkt::delta_c_for( inf ) == 1e-8 );
 }
 
+TEST_CASE( "The unknowns of large starts scaled by their size (2)", "[problem][sqp][sparse]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    // min ( x - 4e5 )^2 / 1e10 + ( y - 1 )^2  s.t.  x / 1e5 + y = 5: x* = 4e5 + 2e10 t, y* = 1 + t with
+    // 2e10 t / 1e5 + 1 + t = 1, so t = 0 and x* = 4e5, y* = 1.
+    pr::SparseProblem p{ .variables = { { .name = "x", .lower = 1e5, .upper = 1e6 }, { .name = "y" } },
+                         .constraints = { { .name = "c", .target = 5.0, .tolerance = 1e-10 } } };
+    p.objective = []( const VectorXd& z ) -> std::expected< pr::ObjectiveValue, pr::Error >
+    {
+        const double dx = z[0] - 4e5;
+        const double dy = z[1] - 1.0;
+        return pr::ObjectiveValue{ .f = dx * dx / 1e10 + dy * dy, .gradient = vec( { 2.0 * dx / 1e10, 2.0 * dy } ) };
+    };
+    p.values = []( const VectorXd& z ) -> std::expected< VectorXd, pr::Error > { return vec( { z[0] / 1e5 + z[1] } ); };
+    p.derivatives = []( const VectorXd& z ) -> std::expected< pr::SparseEvaluation, pr::Error >
+    {
+        pr::SparseMatrix j( 1, 2 );
+        j.insert( 0, 0 ) = 1e-5;
+        j.insert( 0, 1 ) = 1.0;
+        return pr::SparseEvaluation{ .g = vec( { z[0] / 1e5 + z[1] } ), .jacobian = j };
+    };
+    p.hessian = []( const VectorXd&, double sigma, const VectorXd& ) -> std::expected< pr::SparseMatrix, pr::Error >
+    {
+        pr::SparseMatrix w( 2, 2 );
+        w.insert( 0, 0 ) = sigma * 2.0 / 1e10;
+        w.insert( 1, 1 ) = sigma * 2.0;
+        return w;
+    };
+    // Which unknowns: x (scale 1, its start 2e5) takes 2e5; y (its start 3) is left; a start beyond the bounds is
+    // clipped into them first; a scale the problem gives is never changed; none at all where no unknown is large.
+    const auto scaled = impl::large_starts_scaled( p, vec( { 2e5, 3.0 } ), 1e5 );
+    const auto clipped = impl::large_starts_scaled( p, vec( { 5e6, 3.0 } ), 1e5 );
+    REQUIRE( scaled.has_value() );
+    REQUIRE( clipped.has_value() );
+    if ( !scaled || !clipped )
+    {
+        return;
+    }
+    CHECK( scaled->variables[0].scale == 2e5 );
+    CHECK( scaled->variables[1].scale == 1.0 );
+    CHECK( clipped->variables[0].scale == 1e6 );
+    CHECK( !impl::large_starts_scaled( p, vec( { 2e5, 3.0 } ), 1e6 ) );
+    CHECK( !impl::large_starts_scaled( p, vec( { 2e5, 3.0 } ), inf ) );
+    pr::SparseProblem given = p;
+    given.variables[0].scale = 10.0;
+    CHECK( !impl::large_starts_scaled( given, vec( { 2e5, 3.0 } ), 1e5 ) );
+    // Scaled, the answer in the problem's own units in a few iterations. Unscaled, x's curvature in the objective's
+    // scale (2e-10 / 8) is below the static regularisation 1e-8 (7), which then acts as a trust region: x crawls toward
+    // 4e5 a few hundred an iteration and is far from it after 200 (CUTEst's HYDROELS, in two unknowns).
+    const auto r = pr::minimise_sparse( p, vec( { 2e5, 3.0 } ) );
+    REQUIRE( r );
+    CHECK( r->converged );
+    CHECK( r->iterations <= 10 );
+    CHECK( std::abs( r->z[0] - 4e5 ) < 1e-3 );
+    CHECK( std::abs( r->z[1] - 1.0 ) < 1e-8 );
+    const auto unscaled = pr::minimise_sparse( p, vec( { 2e5, 3.0 } ), { .scale_large_starts = inf } );
+    REQUIRE( unscaled );
+    CHECK( !unscaled->converged );
+    CHECK( std::abs( unscaled->z[0] - 4e5 ) > 1e4 );
+}
+
 TEST_CASE( "The convergence test's measures (17): the bounds' multipliers the point implies", "[problem][sqp][sparse]" )
 {
     namespace impl = pr::detail::sparse_sqp_impl;
