@@ -17,6 +17,7 @@ problem gives is that of sigma f + y^T c.
 from __future__ import annotations
 
 import dataclasses
+import math
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -118,8 +119,8 @@ class Problem:
 class Result:
     """A solve's result in the problem's terms: the unknowns x, the objective f, the constraints c and their multipliers
     (the Lagrangian f + y^T c); whether it converged (the solver's test) and met the constraints; why it stopped
-    ("converged", "iterations", "stalled", "infeasible", or "feasible": the fallback's last feasible point, not
-    converged); its iterations (with the feasibility restoration's and the fallback's), the evaluations of the values,
+    ("converged", "iterations", "stalled", "infeasible", "feasible": the fallback's last feasible point, not
+    converged, or "time": max_seconds reached, at the best feasible point met where one was); its iterations (with the feasibility restoration's and the fallback's), the evaluations of the values,
     its last stationarity (relative), its log (the sparse SQP's), its counters; the method used and the solver's own
     result (in its unknowns: x and the slacks); with differences, their groups at the start (a gradient and a Jacobian
     each a Hessian) and whether the first Hessian's check widened the derived pattern; with quasi-Newton updates, the
@@ -351,6 +352,7 @@ def minimise(
     warm: bool = False,
     max_halvings: int = 30,
     fallback: bool = True,
+    max_seconds: float = math.inf,
     central: bool = True,
     quasi_newton_start: str = "zero",
     progress: bool | Callable[[Iteration], None] | None = None,
@@ -368,7 +370,9 @@ def minimise(
         SQP: an unknown of scale 1 whose start is at least this in size takes that size as its scale; inf: never),
         negligible, warm, max_halvings: the solver's options (lunopt::SqpOptions). fallback: where the sparse SQP ends without converging, the
         feasibility fallback (its best feasible point met kept, or one sought from x0; then iterations that keep the
-        constraints met: stop "feasible" where they do not converge). central: the differences central (two gradients a group, about
+        constraints met: stop "feasible" where they do not converge). max_seconds: the sparse SQP's time limit (its
+        iterations end at the first one begun after it; the answer is the best feasible point met where the last
+        point does not meet the constraints or is worse, stop "time"; inf: none). central: the differences central (two gradients a group, about
         1e-11 of the entries; False: forward, one a group, about 1e-8). quasi_newton_start: the quasi-Newton's first
         Hessian, "zero" or "differences" (every function's by one round of differences at x0, on `hessian_pattern`).
     progress: True prints the sparse SQP's log as it solves; a function is called with each `Iteration`.
@@ -394,6 +398,7 @@ def minimise(
         warm=warm,
         max_halvings=max_halvings,
         fallback=fallback,
+        max_seconds=max_seconds,
     )
     groups, widened, updates, skipped = 0, False, 0, 0
     if method == "bfgs":

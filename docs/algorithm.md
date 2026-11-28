@@ -303,7 +303,8 @@ change of the objective is below that share of it: for problems whose evaluation
 ```
 
 **Why a solve stops** (`SqpStop`): `Converged` (17); `Iterations` (the option `max_iterations`, 200); `Stalled` (no
-step acceptable at a point that meets the constraints); `Infeasible` (16); `Feasible`, the fallback's below. An
+step acceptable at a point that meets the constraints); `Infeasible` (16); `Feasible`, the fallback's below; `Time`,
+the time limit's below. An
 evaluation refused at the start, or a KKT system without a factor of the right inertia, is an error in place of a
 result.
 
@@ -334,6 +335,14 @@ correction alone), test (17) with its multipliers, then try the step's points
 and end converged, or `Feasible` at their last point. Where no feasible point is found, the iterations' own answer
 stays. The search and the keeping iterations share one budget, the solve's iterations (at least 100), so that a
 fallback at most doubles a solve.
+
+**The time limit** (the option `max_seconds`, none by default; the sparse SQP only): measured from the solve's start,
+it ends the iterations at the first one begun after it (an iteration under way is finished, so a solve may overrun
+the limit by one iteration), and the restoration's (16), the feasibility search's (19) and the keeping iterations' (20)
+with them. The answer is the best feasible point met, by the fallback's rule above and with its QP's multipliers,
+where the last point does not meet the constraints or is worse; else the last point. Its stop is `Time`, met or not as
+its answer is. A feasible answer is often what a trajectory needs before an optimal one, and a solve cut short from
+outside returns nothing.
 
 ## 5. The dense SQP
 

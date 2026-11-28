@@ -30,6 +30,7 @@
 #include <expected>
 #include <format>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -138,6 +139,11 @@ struct SqpOptions
     // point met kept, else a feasible point sought from the start (19); then iterations that keep the constraints met
     // (20)), so that a solve once feasible never ends worse than its best feasible point.
     bool fallback{ true };
+    // The sparse SQP only: the time limit in seconds, from the solve's start. Its iterations end at the first one begun
+    // after it (an iteration under way is finished), the restoration's and the fallback's with them; the answer is the
+    // best feasible point met where the last point does not meet the constraints or is worse, stop "time". Infinity:
+    // none.
+    double max_seconds{ std::numeric_limits< double >::infinity() };
     // The sparse SQP only: called with each iteration as it ends (SqpIteration); none: quiet.
     std::function< void( const SqpIteration& ) > progress{};
 };
@@ -152,6 +158,7 @@ enum class SqpStop : std::uint8_t
     Stalled,    // no step acceptable: no fall of the dense SQP's merit (22), none the sparse SQP's filter (12) takes
     Infeasible, // the sparse SQP's restoration (16) lowers the violation no further: locally infeasible
     Feasible,   // the sparse SQP's fallback (19), (20): not converged, at its best feasible point
+    Time,       // the sparse SQP's max_seconds: at its best feasible point met, where it met one
 };
 
 [[nodiscard]] constexpr std::string_view stop_name( SqpStop stop ) noexcept
@@ -168,6 +175,8 @@ enum class SqpStop : std::uint8_t
         return "infeasible";
     case SqpStop::Feasible:
         return "feasible";
+    case SqpStop::Time:
+        return "time";
     }
     return "unknown";
 }

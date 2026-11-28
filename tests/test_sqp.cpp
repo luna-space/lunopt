@@ -811,6 +811,81 @@ TEST_CASE( "The unknowns of large starts scaled by their size (2)", "[problem][s
     CHECK( std::abs( unscaled->z[0] - 4e5 ) > 1e4 );
 }
 
+TEST_CASE( "The time limit: its deadline, and the best feasible point met at it", "[problem][sqp][sparse]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    const auto now = impl::Clock::now();
+    CHECK( impl::deadline_of( now, inf ) == impl::Clock::time_point::max() );
+    CHECK( impl::deadline_of( now, std::numeric_limits< double >::quiet_NaN() ) == impl::Clock::time_point::max() );
+    CHECK( !impl::past( impl::Clock::time_point::max() ) );
+    CHECK( impl::seconds_to( impl::Clock::time_point::max() ) == inf );
+    CHECK( impl::past( impl::deadline_of( now, 0.0 ) ) );
+    CHECK( impl::seconds_to( impl::deadline_of( now, 0.0 ) ) == 0.0 );
+    CHECK( impl::seconds_to( impl::deadline_of( impl::Clock::now(), 3600.0 ) ) > 3500.0 );
+
+    // min ( x - 2 )^2  s.t.  x^2 = 1 (x* = 1): a limit of 0 ends the iterations before the first, at the start, stop
+    // "time" (met or not as the start is).
+    pr::SparseProblem p{ .variables = { { .name = "x" } }, .constraints = { { .name = "c", .target = 1.0 } } };
+    p.objective = []( const VectorXd& z ) -> std::expected< pr::ObjectiveValue, pr::Error >
+    { return pr::ObjectiveValue{ .f = ( z[0] - 2.0 ) * ( z[0] - 2.0 ), .gradient = vec( { 2.0 * ( z[0] - 2.0 ) } ) }; };
+    p.values = []( const VectorXd& z ) -> std::expected< VectorXd, pr::Error > { return vec( { z[0] * z[0] } ); };
+    p.derivatives = []( const VectorXd& z ) -> std::expected< pr::SparseEvaluation, pr::Error >
+    {
+        pr::SparseMatrix j( 1, 1 );
+        j.insert( 0, 0 ) = 2.0 * z[0];
+        return pr::SparseEvaluation{ .g = vec( { z[0] * z[0] } ), .jacobian = j };
+    };
+    p.hessian = []( const VectorXd&, double sigma, const VectorXd& y ) -> std::expected< pr::SparseMatrix, pr::Error >
+    {
+        pr::SparseMatrix w( 1, 1 );
+        w.insert( 0, 0 ) = 2.0 * sigma + 2.0 * y[0];
+        return w;
+    };
+    for ( const double x0 : { -1.0, 3.0 } )
+    {
+        const auto r = pr::minimise_sparse( p, vec( { x0 } ), { .max_seconds = 0.0 } );
+        REQUIRE( r );
+        CHECK( r->stop == pr::SqpStop::Time );
+        CHECK( r->iterations == 0 );
+        CHECK( r->z[0] == x0 );
+        CHECK( r->met == ( x0 == -1.0 ) );
+    }
+    const auto unlimited = pr::minimise_sparse( p, vec( { 3.0 } ) );
+    REQUIRE( unlimited );
+    CHECK( unlimited->converged );
+    CHECK( std::abs( unlimited->z[0] - 1.0 ) < 1e-9 );
+    CHECK( pr::stop_name( pr::SqpStop::Time ) == "time" );
+
+    // At the limit, the last point (x = 3, not met) gives way to the best feasible point met (x = -1, with its
+    // multipliers); a last point that meets the constraints and is better stays.
+    pr::SqpResult out;
+    auto started = impl::start( p, vec( { 3.0 } ), {}, out );
+    REQUIRE( started );
+    if ( !started )
+    {
+        return;
+    }
+    impl::Point at = started->at;
+    const std::optional< impl::Feasible > best = impl::Feasible{
+        .z = vec( { -1.0 } ), .f = 9.0 / started->scaling.s.objective, .stationarity = 0.5, .lambda = vec( { 3.0 } )
+    };
+    REQUIRE( impl::at_time_limit( p, started->scaling, {}, best, at, out ) );
+    CHECK( out.stop == pr::SqpStop::Time );
+    CHECK( at.z[0] == -1.0 );
+    CHECK( out.multipliers[0] == 3.0 );
+    impl::Point feasible = started->at;
+    auto there = impl::values_at( p, started->scaling, vec( { 1.0 } ), out.evaluations );
+    REQUIRE( there );
+    if ( !there )
+    {
+        return;
+    }
+    feasible = *there;
+    out.stationarity = 0.0;
+    REQUIRE( impl::at_time_limit( p, started->scaling, {}, best, feasible, out ) );
+    CHECK( feasible.z[0] == 1.0 );
+}
+
 TEST_CASE( "The convergence test's measures (17): the bounds' multipliers the point implies", "[problem][sqp][sparse]" )
 {
     namespace impl = pr::detail::sparse_sqp_impl;

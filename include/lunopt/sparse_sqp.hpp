@@ -1361,6 +1361,35 @@ struct Outcome
 };
 // NOLINTEND(readability-redundant-member-init)
 
+using Clock = std::chrono::steady_clock;
+
+// The time limit's deadline (the option max_seconds) from a solve's start; none (the clock's end) where it is not
+// finite or above a year.
+[[nodiscard]] inline Clock::time_point deadline_of( Clock::time_point start, double max_seconds )
+{
+    if ( !( max_seconds < 3.2e7 ) )
+    {
+        return Clock::time_point::max();
+    }
+    return start + std::chrono::duration_cast< Clock::duration >(
+                       std::chrono::duration< double >( std::max( max_seconds, 0.0 ) ) );
+}
+
+[[nodiscard]] inline bool past( Clock::time_point deadline )
+{
+    return deadline != Clock::time_point::max() && Clock::now() >= deadline;
+}
+
+// The seconds left to the deadline, for an inner solve's own max_seconds; infinity where there is none.
+[[nodiscard]] inline double seconds_to( Clock::time_point deadline )
+{
+    if ( deadline == Clock::time_point::max() )
+    {
+        return std::numeric_limits< double >::infinity();
+    }
+    return std::max( std::chrono::duration< double >( deadline - Clock::now() ).count(), 0.0 );
+}
+
 // The problem, its scaling and the options, for one iteration.
 // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members)
 struct Context
@@ -1368,6 +1397,7 @@ struct Context
     const SparseProblem& problem;
     const Scaling& scaling;
     const SqpOptions& options;
+    Clock::time_point deadline{ Clock::time_point::max() }; // the option max_seconds' (none: the clock's end)
 };
 // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
 
@@ -1623,6 +1653,7 @@ struct Report
     const SqpOptions& options;
     const Scales& s;
     std::chrono::steady_clock::time_point start;
+    Clock::time_point deadline{ Clock::time_point::max() }; // the solve's (max_seconds)
 
     void operator()( const Point& at, const Outcome* step, SqpResult& out ) const
     {
@@ -1819,7 +1850,7 @@ inline void add_counters( SqpCounters& to, const SqpCounters& from )
 // NOLINTNEXTLINE(misc-no-recursion): one level deep, the restoration's own solve does not restore
 [[nodiscard]] inline Restored restore(
     const SparseProblem& p, const Scaling& scaling, const Point& at, Filter& filter, const SqpOptions& options,
-    SqpResult& out )
+    Clock::time_point deadline, SqpResult& out )
 {
     const Scales& s = scaling.s;
     const Eigen::Index n = at.z.size();
@@ -1832,6 +1863,7 @@ inline void add_counters( SqpCounters& to, const SqpCounters& from )
     u.tail( m ) = ( -defect ).cwiseMax( 0.0 );
     SqpOptions inner = options;
     inner.max_iterations = options.max_iterations - out.iterations;
+    inner.max_seconds = seconds_to( deadline );
     inner.warm = false;
     inner.objective_scale = 0.0;
     const int base = out.iterations;
@@ -1924,7 +1956,7 @@ inline void add_counters( SqpCounters& to, const SqpCounters& from )
         return false;
     }
     progress.filter.add( violation( at ), at.f );
-    Restored restored = restore( p, scaling, at, progress.filter, context.options, out );
+    Restored restored = restore( p, scaling, at, progress.filter, context.options, context.deadline, out );
     if ( !restored.point && ( progress.floored || restored.stop == SqpStop::Iterations ) )
     {
         out.stop = restored.stop;
@@ -2155,7 +2187,7 @@ inline void keep_best(
 // NOLINTNEXTLINE(misc-no-recursion): one level deep, the search's own solve has no fallback
 [[nodiscard]] inline std::optional< Eigen::VectorXd > find_feasible(
     const SparseProblem& p, const Scaling& scaling, const SqpOptions& options, const Eigen::VectorXd& z0,
-    SqpResult& out )
+    Clock::time_point deadline, SqpResult& out )
 {
     const Scales& s = scaling.s;
     const SparseProblem least = feasibility_problem( p );
@@ -2166,6 +2198,7 @@ inline void keep_best(
     // Its own budget, at least a hundred iterations: the main iterations' limit may have been what ended them, and the
     // search is what the fallback's guarantee rests on.
     inner.max_iterations = std::max( options.max_iterations, 100 );
+    inner.max_seconds = seconds_to( deadline );
     // No short step ends it: near a zero violation the step that closes it is as short as the violation (HS 71: 1.2e-10
     // of a tolerance of 1e-10 left by a step below 1e-9); it ends where the constraints are met.
     inner.step_tolerance = 0.0;
@@ -2287,7 +2320,7 @@ struct Kept
     Kept kept{ .at = x, .lambda = lambda };
     double last_delta = 0.0;
     Sides sides;
-    for ( int k = 0; k < budget; ++k )
+    for ( int k = 0; k < budget && !past( report.deadline ); ++k )
     {
         ++out.counters.hessians;
         auto w = hessian_at( p, scaling, x, lambda );
@@ -2404,7 +2437,7 @@ struct Kept
     }
     else
     {
-        from = find_feasible( p, scaling, options, z0, out );
+        from = find_feasible( p, scaling, options, z0, report.deadline, out );
     }
     if ( !from )
     {
@@ -2420,7 +2453,45 @@ struct Kept
     out.multipliers = kept->lambda;
     out.stationarity = kept->stationarity;
     out.converged = kept->converged;
-    out.stop = kept->converged ? SqpStop::Converged : SqpStop::Feasible;
+    out.stop = SqpStop::Feasible;
+    if ( kept->converged )
+    {
+        out.stop = SqpStop::Converged;
+    }
+    else if ( past( report.deadline ) )
+    {
+        out.stop = SqpStop::Time;
+    }
+    return {};
+}
+
+// The answer at the time limit (the option max_seconds): the best feasible point met, with its QP's multipliers (else
+// the least-squares ones there), where the last point does not meet the constraints or is worse; stop "time".
+[[nodiscard]] inline std::expected< void, Error > at_time_limit(
+    const SparseProblem& p, const Scaling& scaling, const SqpOptions& options, const std::optional< Feasible >& best,
+    Point& at, SqpResult& out )
+{
+    out.stop = SqpStop::Time;
+    if ( !best || ( met( at, scaling.s ) &&
+                    !better(
+                        best->f, best->stationarity, Feasible{ .z = at.z, .f = at.f, .stationarity = out.stationarity },
+                        options.optimality ) ) )
+    {
+        return {};
+    }
+    auto there = values_at( p, scaling, best->z, out.evaluations );
+    if ( !there )
+    {
+        return std::unexpected{ there.error() };
+    }
+    ++out.counters.jacobians;
+    if ( auto j = add_jacobian( p, scaling, *there ); !j )
+    {
+        return std::unexpected{ j.error() };
+    }
+    at = std::move( *there );
+    out.multipliers = best->lambda.size() > 0 ? best->lambda : least_squares_multipliers( at, out.counters );
+    out.stationarity = best->stationarity;
     return {};
 }
 
@@ -2435,9 +2506,18 @@ struct Kept
     {
         return {};
     }
+    if ( past( report.deadline ) )
+    {
+        out.stop = SqpStop::Time; // also where a restoration cut by the deadline ended the iterations
+    }
     if ( out.iterations >= options.max_iterations )
     {
         report( at, nullptr, out ); // the point where the iterations ran out
+    }
+    if ( out.stop == SqpStop::Time )
+    {
+        // The restoration's and the feasibility search's own answers are their callers' to judge.
+        return inner.restorable ? at_time_limit( p, scaling, options, best, at, out ) : std::expected< void, Error >{};
     }
     if ( !inner.restorable || !options.fallback )
     {
@@ -2446,6 +2526,12 @@ struct Kept
     const Scales& s = scaling.s;
     const Eigen::VectorXd z0 = z.cwiseQuotient( s.variable ).cwiseMax( s.lower ).cwiseMin( s.upper );
     return fallback( p, scaling, options, z0, best, report, at, out );
+}
+
+// Whether the iterations go on: their limit not reached, nor the time limit's deadline.
+[[nodiscard]] inline bool going_on( const SqpResult& out, const SqpOptions& options, Clock::time_point deadline )
+{
+    return out.iterations < options.max_iterations && !past( deadline );
 }
 
 // The restoration's and the feasibility search's own solves neither restore nor fall back: one level deep.
@@ -2469,10 +2555,11 @@ inline std::expected< SqpResult, Error > solve(
     progress.proximal = options.warm ? 0.0 : progress.beta;
     progress.keep = options.warm;
     impl::filter_from( progress, at, inner.theta_max );
-    const impl::Report report{ .options = options, .s = s, .start = clock };
+    const auto deadline = impl::deadline_of( clock, options.max_seconds );
+    const impl::Report report{ .options = options, .s = s, .start = clock, .deadline = deadline };
     std::optional< impl::Feasible > best; // the fallback's start: the best feasible point met
     impl::keep_best( best, at, s, std::numeric_limits< double >::infinity(), {}, options.optimality );
-    for ( ; out.iterations < options.max_iterations; ++out.iterations )
+    for ( ; impl::going_on( out, options, deadline ); ++out.iterations )
     {
         const double multipliers = impl::regularised_for( progress, out );
         std::optional< impl::Kkt > system;
@@ -2487,8 +2574,9 @@ inline std::expected< SqpResult, Error > solve(
         }
         impl::Kkt& kkt = *system;
         out.counters.inertia += static_cast< int >( *inertia > 0.0 );
-        auto outcome =
-            impl::iterate( { .problem = p, .scaling = scaling, .options = options }, kkt, *inertia, at, progress, out );
+        auto outcome = impl::iterate(
+            { .problem = p, .scaling = scaling, .options = options, .deadline = deadline }, kkt, *inertia, at, progress,
+            out );
         // The point's stationarity is known now (the test (17) at its QP's step): the best feasible point's tie-break.
         impl::keep_best( best, at, s, out.stationarity, out.multipliers, options.optimality );
         if ( !outcome )
@@ -2506,7 +2594,8 @@ inline std::expected< SqpResult, Error > solve(
         {
             report( at, &*outcome, out );
             const auto resumed = impl::after_stall(
-                { .problem = p, .scaling = scaling, .options = options }, inner.restorable, at, *w, progress, out );
+                { .problem = p, .scaling = scaling, .options = options, .deadline = deadline }, inner.restorable, at,
+                *w, progress, out );
             if ( !resumed )
             {
                 return std::unexpected{ resumed.error() };

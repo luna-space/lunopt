@@ -417,6 +417,14 @@ class FunctionsTest(unittest.TestCase):
         np.testing.assert_allclose(r.x, [4e5, 1.0], atol=1e-3)
         self.assertFalse(lunopt.minimise(p, [2e5, 3.0], scale_large_starts=math.inf).converged)
 
+    def test_the_time_limit(self):
+        # A limit of 0 ends the iterations before the first: the start, met as it is, stop "time".
+        r = lunopt.minimise(hs71(), [1.0, 5.0, 5.0, 1.0], max_seconds=0.0)
+        self.assertEqual(r.stop, "time")
+        self.assertEqual(r.iterations, 0)
+        self.assertFalse(r.met)
+        self.assertTrue(lunopt.minimise(hs71(), [1.0, 5.0, 5.0, 1.0], max_seconds=60.0).converged)
+
 
 
 class ReadmeExamplesTest(unittest.TestCase):

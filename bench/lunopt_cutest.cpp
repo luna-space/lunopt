@@ -379,7 +379,9 @@ int main( int argc, char** argv )
         return 0;
     }
 
-    // The watchdog: at the time limit, the record with what is known and an exit.
+    // The watchdog: past the time limit, the record with what is known and an exit. The solvers stop themselves at the
+    // limit (LUNOPT's max_seconds, IPOPT's max_cpu_time) after the iteration under way; the watchdog waits 45 s more
+    // for it (the runner's own timeout is the limit and 120 s: a large problem's set-up comes before the watchdog).
     std::atomic< int > iterations{ 0 };
     std::mutex mutex;
     std::condition_variable done;
@@ -390,7 +392,7 @@ int main( int argc, char** argv )
         {
             std::unique_lock lock( mutex );
             if ( !done.wait_for(
-                     lock, std::chrono::duration< double >( args->max_seconds ), [&] { return finished; } ) )
+                     lock, std::chrono::duration< double >( args->max_seconds + 45.0 ), [&] { return finished; } ) )
             {
                 Json late = record;
                 late.field( "stop", "time" )
@@ -425,6 +427,7 @@ int main( int argc, char** argv )
         }
         lunopt::SqpOptions options{ .max_iterations = args->max_iterations, .optimality = args->tolerance };
         options.fallback = args->fallback;
+        options.max_seconds = args->max_seconds; // LUNOPT's own limit, as IPOPT's max_cpu_time
         if ( args->log )
         {
             std::println( stderr, "{}", lunopt::sqp_heading() );

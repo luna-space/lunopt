@@ -146,7 +146,7 @@ def run(name, d, solver, args):
     if solver not in ("lunopt", "ipopt") and args.options:
         command += ["--options", args.options]
     try:
-        r = subprocess.run(command, cwd=d, env=env, capture_output=True, text=True, timeout=args.max_seconds + 60)
+        r = subprocess.run(command, cwd=d, env=env, capture_output=True, text=True, timeout=args.max_seconds + 120)
         code = r.returncode
     except subprocess.TimeoutExpired:
         code = None

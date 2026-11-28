@@ -7,6 +7,13 @@ solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
 ## Unreleased
 
+- **A time limit** (the option `max_seconds`, none by default; the sparse SQP): the iterations end at the first one
+  begun after it, the restoration's and the fallback's with them, and the answer is the best feasible point met where
+  the last point does not meet the constraints or is worse; the stop `time`. A solve cut short from outside returns
+  nothing. On the benchmarks, with the limit of 300 s as LUNOPT's own: of T1's 33 runs it ends, 23 answer with a
+  feasible point (none before); T1's feasible answers 751 of 797 (728 before; IPOPT 3.13.3 726), T1c's control
+  problems 42 of 43 (READING7, READING8), its MPC QPs 42 of 45. Solved as before: T0 113, T1 662, T1c 37.7, T2 105.
+
 - **Unknowns of large starts scaled by their size** (2): an unknown left at scale 1 whose start is at least 10^5 in size
   takes that size as its scale (the option `scale_large_starts`; infinity: never). Unscaled, the static
   regularisation (7) held such an unknown to a few units an iteration where the objective is linear along it (CUTEst's

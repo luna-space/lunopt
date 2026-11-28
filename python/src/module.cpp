@@ -567,7 +567,8 @@ void bind_types( nb::module_& m )
         .def_rw( "scale_large_starts", &lunopt::SqpOptions::scale_large_starts )
         .def_rw( "negligible", &lunopt::SqpOptions::negligible )
         .def_rw( "warm", &lunopt::SqpOptions::warm )
-        .def_rw( "fallback", &lunopt::SqpOptions::fallback );
+        .def_rw( "fallback", &lunopt::SqpOptions::fallback )
+        .def_rw( "max_seconds", &lunopt::SqpOptions::max_seconds );
     nb::class_< lunopt::SqpIteration >( m, "Iteration", "One iteration of the sparse SQP, as its log reports it." )
         .def_ro( "iteration", &lunopt::SqpIteration::iteration )
         .def_ro( "objective", &lunopt::SqpIteration::objective )
