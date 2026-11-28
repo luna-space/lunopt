@@ -95,7 +95,7 @@ in place of CUTEst's. Another solver can be added to the driver from outside thi
 ## The results
 
 LUNOPT 0.15.0 with its defaults (the exact Hessian), IPOPT 3.13.3 with its own; problems solved by the verdict above
-(records `bench/results/t*-lunopt-5990b67.jsonl`, reports `bench/reports/0.15.0-t1` and `0.15.0-t2`):
+(records `bench/results/t*-lunopt-95c2853.jsonl`, reports `bench/reports/0.15.0-t1` and `0.15.0-t2`):
 
 | Set | LUNOPT | IPOPT |
 |---|---|---|
