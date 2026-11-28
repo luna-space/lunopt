@@ -1476,6 +1476,52 @@ TEST_CASE( "The feasibility fallback: no feasible point met, one sought from the
     CHECK( with->counters.fallback_iterations > 0 );
 }
 
+TEST_CASE( "The feasibility search from the start pushed off its bounds (19)", "[problem][sqp][sparse]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    // IPOPT's rule: at least min( 1e-2 max( 1, |bound| ), 1e-2 ( upper - lower ) ) inside each finite bound; a point
+    // already that far in, an unknown without bounds or a fixed one, as it is.
+    const VectorXd pushed = impl::pushed_inside(
+        vec( { 0.0, 5.0, 0.5, 3.0, -7.0, 2.0 } ), vec( { 0.0, 0.0, 0.0, -inf, -inf, 2.0 } ),
+        vec( { 5.0, 5.0, 1.0, inf, inf, 2.0 } ) );
+    CHECK( pushed[0] == 0.01 );
+    CHECK( pushed[1] == 4.95 );
+    CHECK( pushed[2] == 0.5 );
+    CHECK( pushed[3] == 3.0 );
+    CHECK( pushed[4] == -7.0 );
+    CHECK( pushed[5] == 2.0 );
+    CHECK( impl::pushed_inside( vec( { 0.0 } ), vec( { 0.0 } ), vec( { 0.001 } ) )[0] == 1e-5 );
+    // Lootsma's problem (CUTEst's LOOTSMA): min x1^3 - 6 x1^2 + 11 x1 + x3 s.t. x3^2 - x1^2 - x2^2 >= 0,
+    // x1^2 + x2^2 + x3^2 >= 4, x >= 0, x3 <= 5, with slacks; the optimum sqrt( 2 ) at ( 0, sqrt( 2 ), sqrt( 2 ) ). From
+    // ( 1, 1, 0 ), x3 on its bound: both constraints' derivatives along x3 vanish there and their violation, 2, is
+    // stationary within the bounds, so that the iterations and the restoration (16) end there, and so did the
+    // feasibility search from that start. Pushed off its bounds, it finds a feasible point and the keeping iterations
+    // (20) the optimum.
+    const std::vector< pr::Variable > variables{ { .name = "x1", .lower = 0.0 },
+                                                 { .name = "x2", .lower = 0.0 },
+                                                 { .name = "x3", .lower = 0.0, .upper = 5.0 },
+                                                 { .name = "s1", .lower = 0.0 },
+                                                 { .name = "s2", .lower = 0.0 } };
+    const std::vector< pr::Constraint > constraints{ { .name = "cone" }, { .name = "sphere", .target = 4.0 } };
+    const auto g = []( const auto& z )
+    {
+        using T = std::remove_cvref_t< decltype( z[0] ) >;
+        return std::vector< T >{ ( z[2] * z[2] ) - ( z[0] * z[0] ) - ( z[1] * z[1] ) - z[3],
+                                 ( z[0] * z[0] ) + ( z[1] * z[1] ) + ( z[2] * z[2] ) - z[4] };
+    };
+    const auto f = []( const auto& z ) { return ( ( ( z[0] - 6.0 ) * z[0] + 11.0 ) * z[0] ) + z[2]; };
+    const pr::SparseProblem p = pr::sparse_by_ad( variables, constraints, g, f );
+    const auto r = pr::minimise_sparse( p, vec( { 1.0, 1.0, 0.0, 0.0, 0.0 } ) );
+    REQUIRE( r );
+    std::println(
+        "feasibility search: Lootsma: {} in {} iterations ({} restorations, {} fallback iterations), f {:.9f}",
+        pr::stop_name( r->stop ), r->iterations, r->counters.restorations, r->counters.fallback_iterations, r->f );
+    CHECK( r->counters.fallbacks == 1 );
+    CHECK( r->met );
+    CHECK( r->converged );
+    CHECK( std::abs( r->f - std::sqrt( 2.0 ) ) < 1e-6 );
+}
+
 namespace
 {
 

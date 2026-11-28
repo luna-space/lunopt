@@ -5,6 +5,17 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
+## Unreleased
+
+- **The feasibility search from the start pushed off its bounds** (19): where the iterations met no feasible point, the
+  fallback's search starts from the start pushed inside its bounds by IPOPT's rule (10^-2 of the bound's size, or of
+  the range where that is less), then, where that finds none, from the start as given. On a bound where the
+  constraints' derivatives vanish, the start is a stationary point of the violation that the search's Gauss-Newton
+  steps cannot leave: CUTEst's LOOTSMA (a square on its bound 0) and FLETCHER (every derivative of its equation zero
+  at the start) ended `Infeasible`, and are now solved. The start as given stays the second try: from the pushed one
+  alone, TENBARS3's search crawled. T1 664 (none lost but FERRISDC, which ends at the time limit either way), T0, T1c
+  and T2 as before.
+
 ## 0.16.0 (2026-11-28)
 
 Feasible answers: a time limit answered by the best feasible point met, and the unknowns of large starts scaled by

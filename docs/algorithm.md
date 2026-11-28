@@ -320,8 +320,17 @@ objective ignored:
 
 ```
 (19) min_x  ½ ‖ ( g( x ) − t ) / τ ‖²   within the bounds,   by the SQP with the Gauss–Newton Hessian Jᵀ D² J,
-     D = diag( 1 / τ )
+     D = diag( 1 / τ ),   from the start pushed off its bounds: at least min( κ max( 1, | bound | ), κ ( u − l ) )
+     inside each finite bound (in scales), κ = 10^-2 (IPOPT's rule, Wächter and Biegler 2006, section 3.6); where
+     that finds no feasible point, from the start as given, within the same budget
 ```
+
+The push is for a start on a bound along which the constraints' derivatives vanish: there the violation is stationary
+within the bounds, the iterations and the restoration (16) end at the start, and so did the search from it (CUTEst's
+LOOTSMA, a square on its bound 0; FLETCHER, every derivative of its equation zero at the start). The start as given
+stays the second try: from the pushed one, a stiff problem's search crawled where the start's own found a feasible
+point (CUTEst's TENBARS3). The main iterations keep the start as given: a start on its bounds is what an active-set
+method wants, and only the search, run where no feasible point was met, is pushed.
 
 The feasibility-keeping iterations take the QP's step (6) (the Hessian at the QP's last multipliers, the inertia
 correction alone), test (17) with its multipliers, then try the step's points

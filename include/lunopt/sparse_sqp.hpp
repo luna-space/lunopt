@@ -2183,21 +2183,47 @@ inline void keep_best(
     return out;
 }
 
-// A feasible point sought from the start alone (scaled), or none.
+// A point within its bounds pushed off them (19), as IPOPT pushes its start (Wachter and Biegler 2006, section 3.6):
+// each unknown at least min( kappa max( 1, |bound| ), kappa ( upper - lower ) ) inside a finite bound, kappa = 10^-2;
+// a fixed unknown as it is.
+[[nodiscard]] inline Eigen::VectorXd pushed_inside(
+    Eigen::VectorXd z, const Eigen::VectorXd& lower, const Eigen::VectorXd& upper )
+{
+    constexpr double kappa = 1e-2;
+    for ( Eigen::Index j = 0; j < z.size(); ++j )
+    {
+        const double l = lower[j];
+        const double u = upper[j];
+        if ( !( l < u ) )
+        {
+            continue;
+        }
+        const double range = kappa * ( u - l ); // infinite where either bound is
+        if ( std::isfinite( l ) )
+        {
+            z[j] = std::max( z[j], l + std::min( kappa * std::max( 1.0, std::abs( l ) ), range ) );
+        }
+        if ( std::isfinite( u ) )
+        {
+            z[j] = std::min( z[j], u - std::min( kappa * std::max( 1.0, std::abs( u ) ), range ) );
+        }
+    }
+    return z;
+}
+
+// One search of the feasibility search (19) from a start (scaled) within a budget of iterations: its answer (scaled)
+// where it meets the constraints, or none; its iterations counted and kept in the history.
 // NOLINTNEXTLINE(misc-no-recursion): one level deep, the search's own solve has no fallback
-[[nodiscard]] inline std::optional< Eigen::VectorXd > find_feasible(
-    const SparseProblem& p, const Scaling& scaling, const SqpOptions& options, const Eigen::VectorXd& z0,
-    Clock::time_point deadline, SqpResult& out )
+[[nodiscard]] inline std::optional< Eigen::VectorXd > search_from(
+    const SparseProblem& p, const SparseProblem& least, const Scaling& scaling, const SqpOptions& options,
+    const Eigen::VectorXd& start, int budget, Clock::time_point deadline, SqpResult& out )
 {
     const Scales& s = scaling.s;
-    const SparseProblem least = feasibility_problem( p );
     SqpOptions inner = options;
     inner.warm = false;
     inner.objective_scale = 0.0;
     inner.fallback = false;
-    // Its own budget, at least a hundred iterations: the main iterations' limit may have been what ended them, and the
-    // search is what the fallback's guarantee rests on.
-    inner.max_iterations = std::max( options.max_iterations, 100 );
+    inner.max_iterations = budget;
     inner.max_seconds = seconds_to( deadline );
     // No short step ends it: near a zero violation the step that closes it is as short as the violation (HS 71: 1.2e-10
     // of a tolerance of 1e-10 left by a step below 1e-9); it ends where the constraints are met.
@@ -2213,13 +2239,13 @@ inline void keep_best(
             options.progress( marked );
         }
     };
-    const Inner how{ .restorable = false,
-                     .enough = [&]( const Eigen::VectorXd& x )
-                     {
-                         auto g = p.values( x );
-                         return g && ( ( *g - s.target ).cwiseAbs().array() <= s.tolerance.array() ).all();
-                     } };
-    auto result = solve( least, z0.cwiseProduct( s.variable ), inner, how );
+    const auto meets = [&]( const Eigen::VectorXd& x )
+    {
+        auto g = p.values( x );
+        return g && ( ( *g - s.target ).cwiseAbs().array() <= s.tolerance.array() ).all();
+    };
+    const Inner how{ .restorable = false, .enough = meets };
+    auto result = solve( least, start.cwiseProduct( s.variable ), inner, how );
     if ( !result )
     {
         return std::nullopt;
@@ -2237,12 +2263,39 @@ inline void keep_best(
         out.history.push_back( it );
     }
     Eigen::VectorXd z = result->z.cwiseQuotient( s.variable ).cwiseMax( s.lower ).cwiseMin( s.upper );
-    auto g = p.values( z.cwiseProduct( s.variable ) );
-    if ( !g || !( ( *g - s.target ).cwiseAbs().array() <= s.tolerance.array() ).all() )
+    if ( !meets( z.cwiseProduct( s.variable ) ) )
     {
         return std::nullopt;
     }
     return z;
+}
+
+// A feasible point sought from the start alone (scaled) (19), or none: from the start pushed off its bounds, then,
+// where that finds none, from the start as given, within one budget of at least a hundred iterations (the main
+// iterations' limit may have been what ended them, and the search is what the fallback's guarantee rests on). On a
+// bound where the constraints' derivatives vanish along the unknown (CUTEst's LOOTSMA, a square on 0; FLETCHER) the
+// start is a stationary point of the violation that the search's Gauss-Newton steps cannot leave; from a pushed start a
+// stiff problem's search crawled where the start's own found a feasible point (CUTEst's TENBARS3).
+// NOLINTNEXTLINE(misc-no-recursion): one level deep, the search's own solve has no fallback
+[[nodiscard]] inline std::optional< Eigen::VectorXd > find_feasible(
+    const SparseProblem& p, const Scaling& scaling, const SqpOptions& options, const Eigen::VectorXd& z0,
+    Clock::time_point deadline, SqpResult& out )
+{
+    const Scales& s = scaling.s;
+    const SparseProblem least = feasibility_problem( p );
+    const int budget = std::max( options.max_iterations, 100 );
+    const int begun = out.iterations;
+    const Eigen::VectorXd pushed = pushed_inside( z0, s.lower, s.upper );
+    if ( auto z = search_from( p, least, scaling, options, pushed, budget, deadline, out ) )
+    {
+        return z;
+    }
+    const int left = budget - ( out.iterations - begun );
+    if ( pushed == z0 || left <= 0 || past( deadline ) )
+    {
+        return std::nullopt;
+    }
+    return search_from( p, least, scaling, options, z0, left, deadline, out );
 }
 
 // The point corrected back onto the constraints (20): least-norm Gauss-Newton corrections from fresh Jacobians, the
