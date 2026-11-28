@@ -745,6 +745,9 @@ TEST_CASE( "The KKT system's second block's regularisation for the multipliers' 
     CHECK( std::abs( impl::Kkt::delta_c_for( 100.0 ) - 1e-10 ) < 1e-24 );
     CHECK( impl::Kkt::delta_c_for( 1e6 ) == 1e-10 );
     CHECK( std::abs( impl::Kkt::delta_c_for( 10.0 ) - 1e-9 ) < 1e-23 );
+    // A size that is not finite (a failed QP's multipliers): 1e-8, so that a factor of the right inertia exists.
+    CHECK( impl::Kkt::delta_c_for( std::numeric_limits< double >::quiet_NaN() ) == 1e-8 );
+    CHECK( impl::Kkt::delta_c_for( inf ) == 1e-8 );
 }
 
 TEST_CASE( "The convergence test's measures (17): the bounds' multipliers the point implies", "[problem][sqp][sparse]" )

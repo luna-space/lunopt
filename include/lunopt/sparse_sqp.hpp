@@ -254,10 +254,11 @@ public:
     // set), refinement cannot take it out, and the step leaves delta_c lambda in them: with multipliers of 1e2 to 1e4,
     // CUTEst's MPC QPs kept their linear constraints 1e-6 off (IPOPT meets them to 1e-8) and ran out of time. At 1e-10
     // for every system the factor without pivoting lost others (ACOPP300, GAUSSELM, LEAKNET); for multipliers of 1 or
-    // less it stays 1e-8.
+    // less it stays 1e-8, and for a size that is not finite (a QP's answer that failed: a NaN here had no factor of any
+    // inertia, and the solve ended with an error on CUTEst's ROCKET at NH = 200 and LUKVLI7 at N = 10^4).
     [[nodiscard]] static double delta_c_for( double multipliers ) noexcept
     {
-        return std::clamp( 1e-8 / std::max( multipliers, 1.0 ), 1e-10, 1e-8 );
+        return std::isfinite( multipliers ) ? std::clamp( 1e-8 / std::max( multipliers, 1.0 ), 1e-10, 1e-8 ) : delta_s;
     }
 
     // counters: where the factors are counted and timed (none: not); multipliers: the size of the multipliers expected
