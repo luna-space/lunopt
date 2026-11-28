@@ -94,19 +94,20 @@ in place of CUTEst's. Another solver can be added to the driver from outside thi
 
 ## The results
 
-LUNOPT 0.15.0 with its defaults (the exact Hessian), IPOPT 3.13.3 with its own; problems solved by the verdict above
-(records `bench/results/t*-lunopt-95c2853.jsonl`, reports `bench/reports/0.15.0-t1` and `0.15.0-t2`):
+LUNOPT 0.16.0 with its defaults (the exact Hessian), IPOPT 3.13.3 with its own; problems solved by the verdict above,
+and the runs that end at a point meeting the constraints (the verdict's violation at most 10⁻⁶, optimal or not: a
+feasible answer) (records `bench/results/t*-lunopt-14b1371.jsonl`, reports `bench/reports/0.16.0-t1` and `0.16.0-t2`):
 
 | Set | LUNOPT | IPOPT |
 |---|---|---|
-| T0 | 110 of 115 | 113 |
-| T1 | 659 of 797 (17 more acceptable) | 678 (24 more acceptable) |
-| T1 with inequalities | 279 of 340 | 303 |
-| T1 with equations and bounds alone | 380 of 457 | 375 |
-| T1c | 37.7 of 44 (37 of the 43 control problems, 31 of the 45 MPC QPs) | 43.0 |
-| T2 | 105 of 128 (9 more acceptable) | 118 (4 more acceptable) |
+| T0 | 113 of 115 (115 feasible) | 113 (114 feasible) |
+| T1 | 663 of 797 (20 more acceptable; 752 feasible) | 678 (24 more acceptable; 726 feasible) |
+| T1 with inequalities | 281 of 340 | 303 |
+| T1 with equations and bounds alone | 382 of 457 | 375 |
+| T1c | 37.7 of 44 (37 of the 43 control problems, 31 of the 45 MPC QPs; feasible 42 and 42) | 43.0 (feasible 42 and 44) |
+| T2 | 105 of 128 (9 more acceptable; 123 feasible) | 118 (4 more acceptable; 123 feasible) |
 
-**T2 by family and size** (problems solved, LUNOPT 0.15.0 against IPOPT 3.13.3):
+**T2 by family and size** (problems solved, LUNOPT 0.16.0 against IPOPT 3.13.3):
 
 | Family | About 10³ unknowns | About 10⁴ unknowns |
 |---|---|---|
@@ -115,14 +116,19 @@ LUNOPT 0.15.0 with its defaults (the exact Hessian), IPOPT 3.13.3 with its own; 
 | Lukšan and Vlček | 29 of 36 (IPOPT 33) | 24 of 36 (IPOPT 29) |
 
 Where both solve (100 runs), LUNOPT takes a median of 1.07 times IPOPT's iterations at about 10³ unknowns and 1.11 at
-about 10⁴; its own time is a median 0.87 of IPOPT's at about 10³ and 1.14 at about 10⁴ (a median 0.04 s and 0.33 s a
-solve; the longest 67 s). The times are those of runs 19 at a time on one machine, and such medians move by about 20 %
-from one session to another: 0.13.0's were 0.80 and 0.87, though 0.13.0 and 0.15.0, run one at a time, take the same
-time to the percent on the same iterations. The optimal control problems hold at 10⁴ as at 10³ (CORKSCRW at 9006
-unknowns ends feasible, not converged). Most of LUNOPT's losses are still Lukšan and Vlček's problems with inequalities
-(LUKVLI), where it ends at a feasible point without converging (the fallback's `Feasible`): inequalities are where it is
-weakest, though 0.15.0 solves 37 more of T1's problems with them than 0.14.1, and more of those with equations and
-bounds alone than IPOPT.
+about 10⁴; its own time is a median 0.92 of IPOPT's at about 10³ and 1.21 at about 10⁴ (a median 0.04 s and 0.35 s a
+solve; the longest 66 s). The times are those of runs 18 at a time on one machine, and such medians move by about 20 %
+from one session to another: 0.15.0's were 0.87 and 1.14 on the same iterations. The optimal control problems hold at
+10⁴ as at 10³ (CORKSCRW at 9006 unknowns ends feasible, not converged). Most of LUNOPT's losses are still Lukšan and
+Vlček's problems with inequalities (LUKVLI), where it ends at a feasible point without converging (the fallback's
+`Feasible`): inequalities are where it is weakest, though it solves more of T1's problems with equations and bounds
+alone than IPOPT.
+
+**Feasible answers.** With the limit of 300 s as LUNOPT's own (`max_seconds`, 0.16.0), a run cut by it answers with the
+best feasible point it met: of T1's 797 runs, 752 end feasible, IPOPT's 726. Of the 12 that IPOPT ends feasible and
+LUNOPT does not, 4 end `Infeasible` (DRUGDISE, FLETCHER, LOOTSMA, FLOSP2TH), 4 at the time limit (LEUVEN3 and LEUVEN5 at
+a point that does not meet the constraints, TRO41X9 and ROSEPETAL with none), 2 with an error (DITTERT, LHAIFAM),
+HS99EXP out of iterations and SAWPATH stalled.
 
 **The Hessian's methods on T1c** (the score of 44): CUTEst's exact Hessian 34.2 (0.12.0); by central differences on
 the pattern derived from the first derivatives (D3), checked by (D4), 30.4; by quasi-Newton updates (Q1) to (Q3) with
@@ -147,6 +153,7 @@ takes several times fewer evaluations than the differences.
 | 0.12.0 | 109 | 611 | 34.2 | the feasibility fallback (19), (20) |
 | 0.13.0 | 109 | 611 | 34.2 | the quasi-Newton Hessian and the sensitivity, beside the solver |
 | 0.15.0 | 110 | 659 | 37.7 | inequalities and bounds: the convergence test's complementarity (17), the KKT system's regularisation (7), the fallback's best point (19) |
+| 0.16.0 | 113 | 663 | 37.7 | feasible answers: the time limit's best feasible point, the unknowns of large starts scaled (2) |
 
 IPOPT 3.13.3 throughout: T0 113, T1 678, T1c 43.0.
 

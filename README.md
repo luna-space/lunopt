@@ -10,7 +10,8 @@ problems of up to about 10^4 unknowns; larger ones solve too, without that tunin
   Newton step, the inertia correction, the interior point on the bounds, the second-order
   corrections and the projection back to feasibility. Its globalisation joins a filter line
   search to a trust region by regularisation; where it does not converge, a feasibility
-  fallback keeps the best feasible point (or finds one) and improves it.
+  fallback keeps the best feasible point (or finds one) and improves it, and a time limit
+  answers with the best feasible point met.
 - The Hessian by differences of the gradient, for problems with first derivatives alone: the
   unknowns grouped by the Hessian's sparsity (Powell and Toint's symmetric grouping), so
   that a Hessian costs one gradient and Jacobian a group (`lunopt/differences.hpp`).
