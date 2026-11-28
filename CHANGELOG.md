@@ -5,7 +5,11 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
-## Unreleased
+## 0.15.0 (2026-11-28)
+
+Inequalities and bounds: the convergence test's complementarity, the KKT system's regularisation at degenerate active
+sets, the fallback's best point. On CUTEst's problems with inequalities (T1) 276 of 340 solved (0.14.1: 242; IPOPT
+3.13.3 303), with bounds alone 379 of 457 (0.14.1: 369; IPOPT 375).
 
 - **The convergence test checks the complementarity** (17): each bound multiplier times its unknown's distance from
   the bound it names, within the stationarity's tolerance relative to the gradient's size or below a floor. The
