@@ -8,7 +8,7 @@ solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 ## Unreleased
 
 - **The convergence test checks the complementarity** (17): each bound multiplier times its unknown's distance from
-  the bound it names, within the stationarity's tolerance relative to the gradient's size or below 10^-8. The
+  the bound it names, within the stationarity's tolerance relative to the gradient's size or below a floor. The
   stationarity alone took points for converged where the QP's answer held bounds the point was not on yet. T1 623 (12
   gained, none lost), T0, T1c, T2 as before.
 - **The KKT system's second block's regularisation scaled to the multipliers** (7) once a step has left its
@@ -17,6 +17,12 @@ solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 - **The fallback answers with the best feasible point met** also where the iterations' own answer meets the constraints
   but a point they met before was better (a lower objective, or as low and more stationary); the best feasible point is
   chosen by the same rule. T1 647, T2 103, T0, T1c as before.
+- **The complementarity with the bounds' multipliers the point implies** (17), not the QP's: each residual of the
+  stationarity a finite bound can hold is that bound's multiplier, and a slack's row carries its inequality's, so that a
+  multiplier left on an inactive inequality counts (CUTEst's MPC and LEUVEN QPs and HS72 were taken for converged with
+  the verdict's complementarity at 10^-4 to 6). Its floor 10^-9 where the unknown is on its bound, relative to the
+  objective's size where it is not. T0 110, T1 655, T1c 36.7 (31 of the 45 MPC QPs; ROCKET solved), T2 104; the
+  control problems in 38 % fewer iterations.
 
 ## 0.14.1 (2026-11-27)
 

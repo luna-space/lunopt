@@ -747,28 +747,48 @@ TEST_CASE( "The KKT system's second block's regularisation for the multipliers' 
     CHECK( std::abs( impl::Kkt::delta_c_for( 10.0 ) - 1e-9 ) < 1e-23 );
 }
 
-TEST_CASE(
-    "The convergence test's complementarity (17): the objective's change a bound could still make",
-    "[problem][sqp][sparse]" )
+TEST_CASE( "The convergence test's measures (17): the bounds' multipliers the point implies", "[problem][sqp][sparse]" )
 {
     namespace impl = pr::detail::sparse_sqp_impl;
     impl::Point at;
     at.z = vec( { 0.5, 2.0, 1.0, 7.0 } );
     at.f = 4.0;
-    at.grad = vec( { 1.0, 1.0, 1.0, 1.0 } );
+    at.grad = vec( { 2.0, -1.0, -0.5, 1e-7 } );
+    at.j = Eigen::SparseMatrix< double >( 0, 4 );
     lunopt::detail::sqp_impl::Scales s;
     s.lower = vec( { 0.0, -inf, 0.0, 7.0 } );
     s.upper = vec( { 1.0, 3.0, inf, 9.0 } );
-    // nu_0 > 0 names the lower bound, 0.5 away; nu_1 < 0 the upper, 1 away; nu_2 < 0 an infinite upper bound, a scale
-    // away; nu_3 > 0 the lower bound the unknown is on. The largest product: 1.
-    CHECK( std::abs( impl::complementarity( at, s, vec( { 2.0, -1.0, -0.5, 9.0 } ) ) - 1.0 ) < 1e-15 );
-    CHECK( impl::complementarity( at, s, VectorXd::Zero( 4 ) ) == 0.0 );
-    // Met within the tolerance relative to the gradient's size (1e-6 here), or below the floor.
-    CHECK( impl::complementary( at, s, vec( { 1.9e-6, 0.0, 0.0, 9.0 } ), 1e-6 ) );
-    CHECK( !impl::complementary( at, s, vec( { 2.1e-6, 0.0, 0.0, 9.0 } ), 1e-6 ) );
-    at.grad = vec( { 1e-4, 0.0, 0.0, 0.0 } );
-    CHECK( impl::complementary( at, s, vec( { 1.9e-8, 0.0, 0.0, 0.0 } ), 1e-6 ) );
-    CHECK( !impl::complementary( at, s, vec( { 2.1e-8, 0.0, 0.0, 0.0 } ), 1e-6 ) );
+    // r = grad (no constraints): r_0 > 0 held by the lower bound 0.5 away (complementarity 1), r_1 < 0 by the upper 1
+    // away (1), r_2 < 0 by no bound (an infinite upper one: stationarity 0.5, relative to the gradient's 2), r_3 > 0 by
+    // the lower bound the unknown is on (0).
+    const impl::Optimality o = impl::optimality_at( at, s, VectorXd::Zero( 0 ) );
+    CHECK( std::abs( o.complementarity - 1.0 ) < 1e-15 );
+    CHECK( o.held == 0.0 );
+    CHECK( std::abs( o.stationarity - 0.25 ) < 1e-15 );
+    CHECK( !impl::kkt_point( o, at, 1e-6 ) );
+    // A KKT point: every row held by a bound the unknown is on, or met within the tolerance relative to the gradient's
+    // size.
+    at.z = vec( { 0.0, 3.0, 1.0, 7.0 } );
+    at.grad = vec( { 2.0, -1.0, 0.0, 1e-7 } );
+    CHECK( impl::kkt_point( impl::optimality_at( at, s, VectorXd::Zero( 0 ) ), at, 1e-6 ) );
+    at.z[0] = 0.9e-6; // on its bound (within 1e-6): 2 x 0.9e-6 below 1e-6 x 2
+    CHECK( impl::kkt_point( impl::optimality_at( at, s, VectorXd::Zero( 0 ) ), at, 1e-6 ) );
+    at.z[0] = 1.1e-6;
+    CHECK( !impl::kkt_point( impl::optimality_at( at, s, VectorXd::Zero( 0 ) ), at, 1e-6 ) );
+    // The floor, 1e-9: on a bound as it is; off it relative to the objective's size (at most 1e-9), so that an
+    // objective fallen far below its start does not stop far from its bounds.
+    at.grad = vec( { 5e-4, 0.0, 0.0, 0.0 } );
+    at.z[0] = 0.9e-6; // on its bound: 4.5e-10
+    const impl::Optimality on = impl::optimality_at( at, s, VectorXd::Zero( 0 ) );
+    CHECK( std::abs( on.held - 4.5e-10 ) < 1e-22 );
+    CHECK( impl::kkt_point( on, at, 1e-8 ) );
+    at.z[0] = 1.5e-6; // off it: 7.5e-10
+    const impl::Optimality off = impl::optimality_at( at, s, VectorXd::Zero( 0 ) );
+    CHECK( std::abs( off.complementarity - 7.5e-10 ) < 1e-22 );
+    CHECK( impl::kkt_point( off, at, 1e-8 ) );
+    at.f = 1e-3;
+    CHECK( !impl::kkt_point( off, at, 1e-8 ) );
+    CHECK( impl::kkt_point( on, at, 1e-8 ) );
 }
 
 TEST_CASE(

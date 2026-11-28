@@ -40,9 +40,10 @@
 //   - target ) / tolerance weighs a defect of a collocation 1e-8 off as 100, and the l1 penalty then refuses every step
 //   whose second-order change of the defects is larger than the targets' gain); the tolerances say when a constraint is
 //   met;
-// - convergence (17) with the QP's multipliers: every constraint within its tolerance, and the stationarity
-//   || grad f + J^T lambda - nu ||_inf relative to || grad f ||_inf; where the iterations end without it, the
-//   feasibility fallback (19), (20).
+// - convergence (17) with the QP's multipliers lambda and the bounds' the point implies: every constraint within its
+//   tolerance, the stationarity || grad f + J^T lambda - nu ||_inf relative to || grad f ||_inf, and the
+//   complementarity, each bound's multiplier times its unknown's distance from it; where the iterations end without
+//   it, the feasibility fallback (19), (20).
 //
 // Multipliers as (4): grad f + J^T lambda - nu = 0, nu the bounds' (>= 0 at a lower bound, <= 0 at an upper).
 #include <algorithm>
@@ -1393,39 +1394,60 @@ struct Context
 // a retry at a point that does not meet the constraints, once a restoration (16) has failed (from the first stall on,
 // as in LUNOPT 0.5.0, the shorter steps were taken where the restoration would have done better, and the iterations
 // of two low-thrust transfers crawled), else none.
-// The convergence test's (17) complementarity: the largest of each bound multiplier of the QP times the distance of
-// its unknown, at the point, from the bound the multiplier's sign names (nu_j > 0 the lower, nu_j < 0 the upper; a
-// bound that is infinite counts as a scale away), the objective's change the bound could still make. The QP's
-// multipliers belong to its answer: where that holds bounds the point is not on yet, they meet the stationarity there
-// without the point being a KKT point (CUTEst's SIPOW1 to 4, ELATTAR, OET4: the verdict's complementarity 1e-1 to 1e2).
-// It is met within the stationarity's tolerance relative to the gradient's size, or below complementarity_floor.
-[[nodiscard]] inline double complementarity( const Point& at, const Scales& s, const Eigen::VectorXd& nu )
+// The convergence test's (17) measures at a point with the constraints' multipliers lambda, the bounds' implied by the
+// point itself: each row's residual r_j = ( grad f^ + J^T lambda )_j is held by the bound its sign names where that
+// bound is finite (r_j > 0 the lower, r_j < 0 the upper), and then counts in the complementarity, r_j times the
+// unknown's distance from that bound (the objective's change the bound could still make); else it counts in the
+// stationarity, relative to the gradient's size. The verdict's measures in the solver's own unknowns: a slack's row
+// carries its inequality's multiplier, so that a multiplier left on an inactive inequality counts there. With the QP's
+// own bound multipliers (its answer's), a point was taken for converged where the answer held bounds the point was not
+// on (CUTEst's SIPOW1 to 4, ELATTAR, OET4), and inequalities kept multipliers their slacks' rows no longer balanced
+// (CUTEst's MPC and LEUVEN QPs: the verdict's complementarity 1e-4 to 6 at their optima).
+struct Optimality
 {
-    double worst = 0.0;
-    for ( Eigen::Index j = 0; j < nu.size(); ++j )
+    double stationarity{ 0.0 };
+    double complementarity{ 0.0 }; // on the rows whose unknown is off its bound
+    double held{ 0.0 };            // on those whose unknown is on it, within 1e-6 (relative to 1 + its size)
+};
+
+[[nodiscard]] inline Optimality optimality_at( const Point& at, const Scales& s, const Eigen::VectorXd& lambda )
+{
+    const Eigen::VectorXd r = at.grad + at.j.transpose() * lambda;
+    Optimality out;
+    for ( Eigen::Index j = 0; j < r.size(); ++j )
     {
-        if ( nu[j] == 0.0 )
+        const double bound = r[j] > 0.0 ? s.lower[j] : s.upper[j];
+        if ( r[j] != 0.0 && std::isfinite( bound ) )
         {
-            continue;
+            const double distance = std::fabs( at.z[j] - bound );
+            double& into = distance <= 1e-6 * ( 1.0 + std::fabs( bound ) ) ? out.held : out.complementarity;
+            into = std::max( into, std::fabs( r[j] ) * distance );
         }
-        const double bound = nu[j] > 0.0 ? s.lower[j] : s.upper[j];
-        const double distance = std::isfinite( bound ) ? std::fabs( at.z[j] - bound ) : 1.0;
-        worst = std::max( worst, std::fabs( nu[j] ) * distance );
+        else
+        {
+            out.stationarity = std::max( out.stationarity, std::fabs( r[j] ) );
+        }
     }
-    return worst;
+    out.stationarity /= std::max( at.grad.cwiseAbs().maxCoeff(), 1e-12 );
+    return out;
 }
 
-// The complementarity below which (17) asks for no more: a hundred times the s nu at which the bounds' interior point
-// ends (10). Relative to the gradient's size alone, its products of 1e-10 refused a KKT point whose scaled gradient is
-// 5e-4 (CUTEst's LISWET3, ZAMB2); relative to the objective's size, a point whose objective had grown a millionfold
-// from the start passed with the verdict's complementarity at 0.17 (CUTEst's MPC3).
-constexpr double complementarity_floor = 1e-8;
+// The complementarity below which (17) asks for no more on the rows whose unknown is on its bound, where it is what
+// the bounds' interior point (10) leaves: ten times the s nu at which it ends; off a bound, relative to the objective's
+// size (at most that). Relative to the gradient's size alone, the interior point's products of 1e-10 refused a KKT
+// point whose scaled gradient is 5e-4 (CUTEst's LISWET3, ZAMB2); relative to the objective's size alone, a point whose
+// objective had grown a millionfold from the start passed with the verdict's complementarity at 0.17 (CUTEst's MPC3).
+// Off a bound at 1e-9 alone, a point far from its bounds passed where the objective had fallen 1e15 below its start
+// (CUTEst's CHARDIS0); in the objective's own units, the optima of CUTEst's MPC QPs (objectives of 2e7) were refused.
+constexpr double complementarity_floor = 1e-9;
 
-[[nodiscard]] inline bool complementary(
-    const Point& at, const Scales& s, const Eigen::VectorXd& nu, double optimality )
+// (17) but the constraints: stationary and complementary, by optimality_at.
+[[nodiscard]] inline bool kkt_point( const Optimality& o, const Point& at, double optimality )
 {
-    return complementarity( at, s, nu ) <=
-           std::max( optimality * at.grad.cwiseAbs().maxCoeff(), complementarity_floor );
+    const double size = optimality * at.grad.cwiseAbs().maxCoeff();
+    return o.stationarity <= optimality &&
+           o.complementarity <= std::max( size, complementarity_floor * std::min( 1.0, std::fabs( at.f ) ) ) &&
+           o.held <= std::max( size, complementarity_floor );
 }
 
 [[nodiscard]] inline double interior_floor( int attempt, bool met, double proximal, bool floored ) noexcept
@@ -1457,8 +1479,8 @@ constexpr double complementarity_floor = 1e-8;
         const Step& step = outcome.step;
         if ( attempt == 0 )
         {
-            const Eigen::VectorXd residual = at.grad + at.j.transpose() * step.lambda - step.nu;
-            out.stationarity = residual.cwiseAbs().maxCoeff() / std::max( at.grad.cwiseAbs().maxCoeff(), 1e-12 );
+            const Optimality optimality = optimality_at( at, s, step.lambda );
+            out.stationarity = optimality.stationarity;
             g.unmet_steps = g.unmet_steps || leaves_unmet( at, step, context.scaling );
             out.multipliers = step.lambda;
             // A short step is convergence (17) only where nothing but the inertia correction shortened it: the trust
@@ -1466,9 +1488,7 @@ constexpr double complementarity_floor = 1e-8;
             // inclination by 30 degrees).
             const bool short_step =
                 std::max( g.proximal, inertia ) == 0.0 && step.p.cwiseAbs().maxCoeff() <= options.step_tolerance;
-            const bool kkt_point =
-                out.stationarity <= options.optimality && complementary( at, s, step.nu, options.optimality );
-            outcome.done = met_now && ( short_step || kkt_point );
+            outcome.done = met_now && ( short_step || kkt_point( optimality, at, options.optimality ) );
             if ( outcome.done )
             {
                 return outcome;
@@ -2287,14 +2307,13 @@ struct Kept
         Kkt& kkt = *system;
         double delta = *inertia;
         const Step step = qp_step( kkt, delta, 0.0, x, s, out.counters, sides );
-        const Eigen::VectorXd residual = x.grad + x.j.transpose() * step.lambda - step.nu;
-        kept.stationarity = residual.cwiseAbs().maxCoeff() / std::max( x.grad.cwiseAbs().maxCoeff(), 1e-12 );
+        const Optimality optimality = optimality_at( x, s, step.lambda );
+        kept.stationarity = optimality.stationarity;
         kept.lambda = step.lambda;
-        const bool kkt_point =
-            kept.stationarity <= options.optimality && complementary( x, s, step.nu, options.optimality );
-        if ( kkt_point || step.p.cwiseAbs().maxCoeff() <= options.step_tolerance )
+        const bool converged = kkt_point( optimality, x, options.optimality );
+        if ( converged || step.p.cwiseAbs().maxCoeff() <= options.step_tolerance )
         {
-            kept.converged = kkt_point;
+            kept.converged = converged;
             break;
         }
         const double descent = x.grad.dot( step.p );

@@ -256,18 +256,28 @@ restoration itself neither restores nor falls back.
 
 ```
 (17) converged:  every constraint met ( | g_i − t_i | ≤ τ_i ), and either
-       the stationarity ‖ ∇f̂ + Ĵᵀ λ − ν ‖_∞ ≤ ε_opt max( ‖ ∇f̂ ‖_∞, 10^-12 ) with the QP's multipliers
-       (`optimality`, 10^-6) and the complementarity max_j | ν_j | d_j ≤ max( ε_opt ‖ ∇f̂ ‖_∞, 10^-8 ), d_j the
-       distance of ẑ_j from the bound ν_j's sign names (ν_j > 0 the lower, ν_j < 0 the upper; 1 where it is infinite),
+       with the QP's multipliers λ and the bounds' implied by the point, r = ∇f̂ + Ĵᵀ λ: each r_j that the
+       finite bound its sign names (r_j > 0 the lower, r_j < 0 the upper) can hold counts in the complementarity,
+       | r_j | d_j (d_j the distance of ẑ_j from that bound), every other in the stationarity; the stationarity
+       max | r_j | ≤ ε_opt max( ‖ ∇f̂ ‖_∞, 10^-12 ) (`optimality`, 10^-6) and the complementarity
+       | r_j | d_j ≤ max( ε_opt ‖ ∇f̂ ‖_∞, 10^-9 ) where ẑ_j is on its bound ( d_j ≤ 10^-6 (1 + | bound | ) ),
+       ≤ max( ε_opt ‖ ∇f̂ ‖_∞, 10^-9 min( 1, | f̂ | ) ) where it is not,
      or a step of at most `step_tolerance` (10^-9 scales) where neither regularisation is on
 ```
 
-The complementarity is the objective's change a bound could still make. The QP's multipliers belong to its answer:
-where that answer holds bounds the point is not on yet, they meet the stationarity at the point without its being a
-KKT point, and the stationarity alone took such points for converged (CUTEst's SIPOW1 to 4, ELATTAR, OET4). Its floor,
-10^-8, is a hundred times the products of slack and multiplier at which the bounds' interior point (10) ends: against a
-scaled gradient of 5·10^-4 alone those would refuse a KKT point (CUTEst's LISWET3); against the objective's size, a
-point whose objective had grown a millionfold from the start would pass with the verdict's complementarity at 0.17.
+These are the verdict's measures, in the solver's own unknowns. The complementarity is the objective's change a bound
+could still make. The bounds' multipliers are those the point implies, not the QP's: the QP's belong to its answer, and
+where that held bounds the point was not on yet, they met the stationarity at the point without its being a KKT point
+(CUTEst's SIPOW1 to 4, ELATTAR, OET4). A slack's row carries its inequality's multiplier (section 1), so that a
+multiplier left on an inactive inequality counts in the complementarity (CUTEst's MPC and LEUVEN QPs and HS72 were taken
+for converged so, the verdict's complementarity 10^-4 to 6). The floor, 10^-9, is ten times the products of slack and
+multiplier at which the bounds' interior point (10) ends: against a scaled gradient of 5·10^-4 alone those would refuse
+a KKT point on its bounds (CUTEst's LISWET3); at 10^-8 it let bound-constrained problems whose gradients are 10^-9 to
+10^-5 stop a step early, short of their bounds. Off a bound it is relative to the objective's size: at 10^-9 alone, it
+let a point far from its bounds pass where the objective had fallen 10^15 below its start (CUTEst's CHARDIS0); in the
+objective's own units, it refused the optima of CUTEst's MPC QPs (objectives of 2·10^7); without a floor, an unknown
+10^-3 from its bound with a residual of 10^-5 of the gradient was refused, and the iterations wandered from the optimum
+(CUTEst's ZAMB2).
 
 A short step counts only where the inertia correction alone shortened it: the trust region makes steps short far from
 an optimum. At every new point, before its Hessian is evaluated, the test runs with the least-squares multipliers
