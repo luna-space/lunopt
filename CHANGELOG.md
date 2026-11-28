@@ -8,8 +8,9 @@ solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 ## 0.15.0 (2026-11-28)
 
 Inequalities and bounds: the convergence test's complementarity, the KKT system's regularisation at degenerate active
-sets, the fallback's best point. On CUTEst's problems with inequalities (T1) 276 of 340 solved (0.14.1: 242; IPOPT
-3.13.3 303), with bounds alone 379 of 457 (0.14.1: 369; IPOPT 375).
+sets, the fallback's best point. On CUTEst's problems with inequalities (T1) 279 of 340 solved (0.14.1: 242; IPOPT
+3.13.3 303), with equations and bounds alone 380 of 457 (0.14.1: 369; IPOPT 375). T0 110, T1 659, T1c 37.7, T2 105
+(docs/benchmarks.md).
 
 - **The convergence test checks the complementarity** (17): each bound multiplier times its unknown's distance from
   the bound it names, within the stationarity's tolerance relative to the gradient's size or below a floor. The
@@ -27,6 +28,9 @@ sets, the fallback's best point. On CUTEst's problems with inequalities (T1) 276
   the verdict's complementarity at 10^-4 to 6). Its floor 10^-9 where the unknown is on its bound, relative to the
   objective's size where it is not. T0 110, T1 655, T1c 36.7 (31 of the 45 MPC QPs; ROCKET solved), T2 104; the
   control problems in 38 % fewer iterations.
+- The second block's regularisation (7) at 10^-8 where a failed QP left multipliers that are not finite: their NaN
+  size had left no factor of any inertia, and the solve ended with an error. T1 659 (HVYCRASH, MESH, VANDERM1 and 2),
+  T1c 37.7, T2 105.
 
 ## 0.14.1 (2026-11-27)
 

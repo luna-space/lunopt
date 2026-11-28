@@ -94,29 +94,35 @@ in place of CUTEst's. Another solver can be added to the driver from outside thi
 
 ## The results
 
-LUNOPT 0.13.0 with its defaults (the exact Hessian; 0.14.0's algorithm is the same), IPOPT 3.13.3 with its own; problems solved by the verdict above:
+LUNOPT 0.15.0 with its defaults (the exact Hessian), IPOPT 3.13.3 with its own; problems solved by the verdict above
+(records `bench/results/t*-lunopt-5990b67.jsonl`, reports `bench/reports/0.15.0-t1` and `0.15.0-t2`):
 
 | Set | LUNOPT | IPOPT |
 |---|---|---|
-| T0 | 109 of 115 | 113 |
-| T1 | 611 of 797 | 678 |
-| T1c | 34.2 of 44 (34 of the 43 control problems, 9 of the 45 MPC QPs) | 43.0 |
-| T2 | 99 of 128 (6 more acceptable) | 118 (4 more acceptable) |
+| T0 | 110 of 115 | 113 |
+| T1 | 659 of 797 (17 more acceptable) | 678 (24 more acceptable) |
+| T1 with inequalities | 279 of 340 | 303 |
+| T1 with equations and bounds alone | 380 of 457 | 375 |
+| T1c | 37.7 of 44 (37 of the 43 control problems, 31 of the 45 MPC QPs) | 43.0 |
+| T2 | 105 of 128 (9 more acceptable) | 118 (4 more acceptable) |
 
-**T2 by family and size** (problems solved, LUNOPT 0.13.0 against IPOPT 3.13.3; records
-`bench/results/t2-*.jsonl`, report `bench/reports/0.13.0-t2`):
+**T2 by family and size** (problems solved, LUNOPT 0.15.0 against IPOPT 3.13.3):
 
 | Family | About 10³ unknowns | About 10⁴ unknowns |
 |---|---|---|
-| Discretised optimal control | 15 of 16 (IPOPT 16) | 15 of 16 (IPOPT 16) |
-| COPS | 13 of 15 (IPOPT 15) | 7 of 9 (IPOPT 9) |
-| Lukšan and Vlček | 27 of 36 (IPOPT 33) | 22 of 36 (IPOPT 29) |
+| Discretised optimal control | 16 of 16 (IPOPT 16) | 15 of 16 (IPOPT 16) |
+| COPS | 13 of 15 (IPOPT 15) | 8 of 9 (IPOPT 9) |
+| Lukšan and Vlček | 29 of 36 (IPOPT 33) | 24 of 36 (IPOPT 29) |
 
-Where both solve (94 runs), LUNOPT's own time is a median 0.80 of IPOPT's at about 10³ unknowns and 0.87 at about 10⁴
-(a median 0.03 s and 0.28 s a solve), in a median of as many iterations; a few take far longer (the longest 223 s). The
-optimal control problems hold at 10⁴ as at 10³ (CORKSCRW at 9006 unknowns runs out of time; OPTCDEG3 at 1202 ends
-feasible, not converged). Most of LUNOPT's losses are Lukšan and Vlček's problems with inequalities (LUKVLI), where it
-ends at a feasible point without converging (the fallback's `Feasible`): its inequalities are where it is weakest.
+Where both solve (100 runs), LUNOPT takes a median of 1.07 times IPOPT's iterations at about 10³ unknowns and 1.11 at
+about 10⁴; its own time is a median 0.87 of IPOPT's at about 10³ and 1.14 at about 10⁴ (a median 0.04 s and 0.33 s a
+solve; the longest 67 s). The times are those of runs 19 at a time on one machine, and such medians move by about 20 %
+from one session to another: 0.13.0's were 0.80 and 0.87, though 0.13.0 and 0.15.0, run one at a time, take the same
+time to the percent on the same iterations. The optimal control problems hold at 10⁴ as at 10³ (CORKSCRW at 9006
+unknowns ends feasible, not converged). Most of LUNOPT's losses are still Lukšan and Vlček's problems with inequalities
+(LUKVLI), where it ends at a feasible point without converging (the fallback's `Feasible`): inequalities are where it is
+weakest, though 0.15.0 solves 37 more of T1's problems with them than 0.14.1, and more of those with equations and
+bounds alone than IPOPT.
 
 **The Hessian's methods on T1c** (the score of 44): CUTEst's exact Hessian 34.2 (0.12.0); by central differences on
 the pattern derived from the first derivatives (D3), checked by (D4), 30.4; by quasi-Newton updates (Q1) to (Q3) with
@@ -140,6 +146,7 @@ takes several times fewer evaluations than the differences.
 | 0.11.0 | 109 | 603 | 33.3 | the corrections keep the bounds the QP holds (14), (15) |
 | 0.12.0 | 109 | 611 | 34.2 | the feasibility fallback (19), (20) |
 | 0.13.0 | 109 | 611 | 34.2 | the quasi-Newton Hessian and the sensitivity, beside the solver |
+| 0.15.0 | 110 | 659 | 37.7 | inequalities and bounds: the convergence test's complementarity (17), the KKT system's regularisation (7), the fallback's best point (19) |
 
 IPOPT 3.13.3 throughout: T0 113, T1 678, T1c 43.0.
 

@@ -136,8 +136,9 @@ run them (`bench/`).
 In development: the API may still change before 1.0. LUNOPT was extracted from Luna Space's flight dynamics engine,
 where it designs many-revolution low-thrust transfers. Next:
 
-- Linux wheels on PyPI, then conda-forge;
-- a stronger handling of inequality constraints, linear and nonlinear (the benchmarks' weakest part);
+- conda-forge, beside the Linux wheels on PyPI;
+- a stronger handling of inequality constraints, linear and nonlinear: 0.15.0 closed part of the gap to IPOPT on
+  CUTEst's problems with inequalities, still the benchmarks' weakest part;
 - an API reference and a user's guide, with examples in C++ and Python;
 - LUNOPT as a pagmo algorithm in C++, beside the Python one for pygmo.
 
