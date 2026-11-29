@@ -2445,6 +2445,14 @@ inline void keep_best(
     return z;
 }
 
+// A feasibility search's iteration's violation, as the report has the main iterations' (the constraints' residuals over
+// their tolerances): the search's own objective is half their squared Euclidean norm, which it has no constraints to
+// report beside (its rows said 0); its root, an upper bound of their largest, which those rows hold.
+[[nodiscard]] inline double search_violation( const SqpIteration& it ) noexcept
+{
+    return std::sqrt( 2.0 * std::max( it.objective, 0.0 ) );
+}
+
 // One search of the feasibility search (19) from a start (scaled) within a budget of iterations: its answer (scaled)
 // where it meets the constraints, or none; its iterations counted and kept in the history.
 // NOLINTNEXTLINE(misc-no-recursion): one level deep, the search's own solve has no fallback
@@ -2470,6 +2478,7 @@ inline void keep_best(
             SqpIteration marked = it;
             marked.iteration += base;
             marked.fallback = true;
+            marked.infeasibility = search_violation( it );
             options.progress( marked );
         }
     };
@@ -2494,6 +2503,7 @@ inline void keep_best(
     {
         it.iteration += base;
         it.fallback = true;
+        it.infeasibility = search_violation( it );
         out.history.push_back( it );
     }
     Eigen::VectorXd z = result->z.cwiseQuotient( s.variable ).cwiseMax( s.lower ).cwiseMin( s.upper );

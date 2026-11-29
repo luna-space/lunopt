@@ -5,6 +5,12 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
+## 0.18.1 (2026-11-29)
+
+- **The feasibility search's report** (19): its iterations gave 0 as their violation (the search has no constraints
+  of its own: the violation is its objective); they now give ‖ ( g − t ) / τ ‖₂, the root of twice that objective, an
+  upper bound of the largest residual over its tolerance that the other iterations give. Every answer the same.
+
 ## 0.18.0 (2026-11-29)
 
 The KKT system's factor on threads: LUNOPT's own supernodal LDL^T. T0 113, T1 665, T1c 37.7, T2 105; every run of T0

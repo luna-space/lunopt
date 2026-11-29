@@ -1499,6 +1499,12 @@ TEST_CASE( "The feasibility fallback: no feasible point met, one sought from the
     CHECK( with->met );
     CHECK( with->counters.fallbacks == 1 );
     CHECK( with->counters.fallback_iterations > 0 );
+    // The search's rows report its violation (the residuals' Euclidean norm over their tolerances, from the search's
+    // objective), not 0: from the start's, which breaks the constraints, to the met point's.
+    const auto search = std::ranges::find_if( with->history, []( const pr::SqpIteration& it ) { return it.fallback; } );
+    REQUIRE( search != with->history.end() );
+    CHECK( search->infeasibility > 1.0 );
+    CHECK( search->infeasibility == std::sqrt( 2.0 * search->objective ) );
 }
 
 TEST_CASE( "The feasibility search from the start pushed off its bounds (19)", "[problem][sqp][sparse]" )

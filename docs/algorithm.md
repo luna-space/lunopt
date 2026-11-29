@@ -362,7 +362,9 @@ correction alone), test (17) with its multipliers, then try the step's points
 
 and end converged, or `Feasible` at their last point. Where no feasible point is found, the iterations' own answer
 stays. The search and the keeping iterations share one budget, the solve's iterations (at least 100), so that a
-fallback at most doubles a solve.
+fallback at most doubles a solve. In the report, the search's iterations give as their violation the root of twice its objective,
+‖ ( g − t ) / τ ‖₂, an upper bound of the largest residual over its tolerance that the other iterations give (the
+search has no constraints of its own: its rows said 0 until 0.18.1).
 
 **The time limit** (the option `max_seconds`, none by default; the sparse SQP only): measured from the solve's start,
 it ends the iterations at the first one begun after it (an iteration under way is finished, so a solve may overrun
