@@ -16,7 +16,9 @@ and T1c that ends before the time limit the same to the iteration as 0.17.0's.
   `kkt_factor`: `Auto` (the default) takes it for KKT systems of at least 20 000 rows and Eigen's `SimplicialLDLT`
   below, `Supernodal` and `Simplicial` either alone. On a KKT system of 75 088 rows from an optimal control problem with
   23 000 box-bounded unknowns, Eigen's factor took 47 ms, this one 22 ms on one thread and 4 ms on 13; its solve 2.3 ms
-  against 6 ms; the whole solve 492 s with Eigen's factor, 86 s on 13 threads. On small systems Eigen's is as fast or
+  against 6 ms; the whole solve 492 s with Eigen's factor (65 iterations), 115 s on 13 threads and 308 s on one (53
+  iterations, the same on any threads; the same optimum to 7·10^-10: that problem's iterations move with the rounding,
+  29 to 65 in the builds measured). On small systems Eigen's is as fast or
   faster (the supernodal one's fronts there are a few columns wide), so `Auto` leaves them to it: T0, T1c and all of T1
   and T2 but the systems past 20 000 rows (the restoration's of SVANBERG and NUFFIELD, the slack forms of Lukšan and
   Vlček's largest problems with inequalities) run as before. Python's `minimise( threads=, factor= )`; the benchmarks'
