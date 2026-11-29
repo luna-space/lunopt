@@ -155,6 +155,7 @@ takes several times fewer evaluations than the differences.
 | 0.15.0 | 110 | 659 | 37.7 | inequalities and bounds: the convergence test's complementarity (17), the KKT system's regularisation (7), the fallback's best point (19) |
 | 0.16.0 | 113 | 663 | 37.7 | feasible answers: the time limit's best feasible point, the unknowns of large starts scaled (2) |
 | 0.17.0 | 113 | 664 | 37.7 | the feasibility search from the start pushed off its bounds (19); the KKT factor's 64-bit indices |
+| 0.18.0 | 113 | 665 | 37.7 | the KKT system's supernodal factor on threads (7), for systems of at least 20 000 rows |
 
 IPOPT 3.13.3 throughout: T0 113, T1 678, T1c 43.0.
 

@@ -5,6 +5,26 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
+## 0.18.0 (2026-11-29)
+
+The KKT system's factor on threads: LUNOPT's own supernodal LDL^T. T0 113, T1 665, T1c 37.7, T2 105; every run of T0
+and T1c that ends before the time limit the same to the iteration as 0.17.0's.
+
+- **The supernodal factor** (7) (`sparse_ldlt.hpp`; Eigen remains the only dependency): multifrontal, without pivoting as
+  before, on Eigen's approximate minimum degree ordering, the fronts of independent subtrees and the solves on threads,
+  the same answer to the bit for any number of threads. The options `threads` (1 by default; 0: the machine's) and
+  `kkt_factor`: `Auto` (the default) takes it for KKT systems of at least 20 000 rows and Eigen's `SimplicialLDLT`
+  below, `Supernodal` and `Simplicial` either alone. On a KKT system of 75 088 rows from an optimal control problem with
+  23 000 box-bounded unknowns, Eigen's factor took 47 ms, this one 22 ms on one thread and 4 ms on 13; its solve 2.3 ms
+  against 6 ms; the whole solve 492 s with Eigen's factor, 86 s on 13 threads. On small systems Eigen's is as fast or
+  faster (the supernodal one's fronts there are a few columns wide), so `Auto` leaves them to it: T0, T1c and all of T1
+  and T2 but the systems past 20 000 rows (the restoration's of SVANBERG and NUFFIELD, the slack forms of Lukšan and
+  Vlček's largest problems with inequalities) run as before. Python's `minimise( threads=, factor= )`; the benchmarks'
+  driver and runner take `--factor` and `--threads`.
+- **The analysis kept across a solve's systems**: a KKT matrix whose pattern lies within one analysed is padded with
+  explicit zeros to it, and a new analysis covers the union with the last one (a problem that leaves out the entries
+  that are zero at its point moved the pattern at almost every iteration).
+
 ## 0.17.0 (2026-11-29)
 
 A feasible point found from starts on degenerate bounds, and the KKT factor for large systems. T0 113, T1 664, T1c 37.7,
