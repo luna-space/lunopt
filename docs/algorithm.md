@@ -3,7 +3,7 @@
 LUNOPT, the Lightweight Unified Nonlinear OPTimiser, minimises a smooth objective subject to smooth equality
 constraints and bounds. This document is its algorithm, with the equations the code's comments cite by number: (1) to
 (28) here, (D1) to (D4) for the Hessian by differences, (Q1) to (Q3) for the quasi-Newton Hessian and (S1) to (S6) for
-the sensitivity. It describes LUNOPT 0.16.0.
+the sensitivity. It describes LUNOPT 0.17.0.
 
 LUNOPT holds:
 
@@ -113,7 +113,9 @@ predictive control QPs kept their linear constraints 10^-6 off, where IPOPT meet
 `δ_c = 10^-10` for every system lost others the factor without pivoting needed it for. One iteration factors the same
 matrix many times with other values on the diagonal alone (the inertia correction, the trust region's retries, the
 interior point's iterations), so the ordering and the elimination tree are computed once a system, and each factor after
-that is the numeric one alone.
+that is the numeric one alone. The matrix and its factor take 64-bit indices: the minimum degree ordering sums a
+column's row indices for its hash in the index type, which a 32-bit int no longer holds at a column of a few thousand
+entries in a system of some 10^5 rows.
 
 **The inertia correction** (IPOPT's rule, Wächter and Biegler 2006, with a faster way down):
 

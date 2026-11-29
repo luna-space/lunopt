@@ -5,7 +5,10 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
-## Unreleased
+## 0.17.0 (2026-11-29)
+
+A feasible point found from starts on degenerate bounds, and the KKT factor for large systems. T0 113, T1 664, T1c 37.7,
+T2 105; every run of T0 the same to the iteration as 0.16.0's but those the first change gains.
 
 - **The feasibility search from the start pushed off its bounds** (19): where the iterations met no feasible point, the
   fallback's search starts from the start pushed inside its bounds by IPOPT's rule (10^-2 of the bound's size, or of
@@ -15,6 +18,12 @@ solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
   at the start) ended `Infeasible`, and are now solved. The start as given stays the second try: from the pushed one
   alone, TENBARS3's search crawled. T1 664 (none lost but FERRISDC, which ends at the time limit either way), T0, T1c
   and T2 as before.
+
+- **The KKT factor with 64-bit indices** (7): Eigen's minimum degree ordering sums a column's row indices for its hash
+  in the matrix's index type, which overflowed a 32-bit int at a column of a few thousand entries in a system of some
+  10^5 rows: undefined behaviour, and a crash at 6·10^5 rows (a collocation of 3·10^5 unknowns whose shared unknowns
+  reach thousands of rows). The matrix and its factor take 64-bit indices; where the 32-bit sum did not overflow (every
+  benchmark problem), the ordering and the factor are the same to the bit.
 
 ## 0.16.0 (2026-11-28)
 
