@@ -468,8 +468,13 @@ private:
     bool assembled_{ false };
     std::vector< Eigen::Index > diagonal_;
     Eigen::VectorXd w_diagonal_;
-    SparseMatrix k_;
-    Eigen::SimplicialLDLT< SparseMatrix, Eigen::Lower, Eigen::AMDOrdering< int > > ldlt_;
+    // The KKT matrix and its factor with 64-bit indices: Eigen's minimum degree ordering sums a column's row indices
+    // for its hash in the matrix's index type, which overflows a 32-bit int at a column of a few thousand entries in a
+    // system of some 10^5 rows (undefined behaviour, and a crash at 6 10^5 rows); where the 32-bit sum does not
+    // overflow, the ordering and the factor are the same.
+    using Kkt64 = Eigen::SparseMatrix< double, Eigen::ColMajor, std::int64_t >;
+    Kkt64 k_;
+    Eigen::SimplicialLDLT< Kkt64, Eigen::Lower, Eigen::AMDOrdering< std::int64_t > > ldlt_;
 };
 
 // IPOPT's inertia correction (8): delta_w = 0 if that factor is right, else from 1e-4 (or a third of the last) by 100

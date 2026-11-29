@@ -1863,3 +1863,50 @@ TEST_CASE( "The sensitivity: a parameter in a held bound", "[problem][sensitivit
     CHECK( std::abs( s->behind.range[2] - 0.25 ) < 1e-6 );
     CHECK( std::isinf( s->ahead.range[2] ) );
 }
+
+// The KKT factor's ordering at 4.2 10^5 unknowns with a constraint over the last 6000 of them (below the ordering's
+// dense threshold, 10 sqrt( n )): Eigen's minimum degree ordering sums a column's row indices for its hash in the
+// matrix's index type, which overflowed a 32-bit int here (2.5 10^9; the sanitizers' signed overflow, and a crash at
+// 6 10^5 rows); the KKT matrix's indices are 64-bit.
+TEST_CASE( "The sparse SQP: a large system's ordering", "[problem][sqp][sparse]" )
+{
+    constexpr Eigen::Index n = 420'000;
+    constexpr Eigen::Index wide = 6'000;
+    pr::SparseProblem p{ .variables = std::vector< pr::Variable >(
+                             static_cast< std::size_t >( n ), pr::Variable{ .name = "x" } ),
+                         .constraints = { pr::Constraint{ .name = "sum", .target = 0.0, .tolerance = 1e-10 } } };
+    p.objective = []( const VectorXd& z ) -> std::expected< pr::ObjectiveValue, lunopt::Error >
+    {
+        const VectorXd r = z.array() - 1.0;
+        return pr::ObjectiveValue{ .f = 0.5 * r.squaredNorm(), .gradient = r };
+    };
+    const auto jacobian = []
+    {
+        pr::SparseMatrix j( 1, n );
+        j.reserve( Eigen::VectorXi::Constant( n, 1 ) );
+        for ( Eigen::Index c = n - wide; c < n; ++c )
+        {
+            j.insert( 0, c ) = 1.0;
+        }
+        j.makeCompressed();
+        return j;
+    };
+    p.values = [&]( const VectorXd& z ) -> std::expected< VectorXd, lunopt::Error >
+    { return VectorXd::Constant( 1, z.tail( wide ).sum() ); };
+    p.derivatives = [&]( const VectorXd& z ) -> std::expected< pr::SparseEvaluation, lunopt::Error >
+    { return pr::SparseEvaluation{ .g = VectorXd::Constant( 1, z.tail( wide ).sum() ), .jacobian = jacobian() }; };
+    p.hessian = []( const VectorXd&, double sigma, const VectorXd& ) -> std::expected< pr::SparseMatrix, lunopt::Error >
+    {
+        pr::SparseMatrix w( n, n );
+        w.setIdentity();
+        w *= sigma;
+        return w;
+    };
+    const auto r = pr::minimise_sparse( p, VectorXd::Zero( n ), { .optimality = 1e-9 } );
+    INFO( ( r ? std::string{} : r.error().message ) );
+    REQUIRE( r );
+    CHECK( r->converged );
+    // The optimum: 1 off the constraint's unknowns, 0 on them (their sum held at 0, each moved alike).
+    CHECK( std::abs( r->z[0] - 1.0 ) < 1e-9 );
+    CHECK( std::abs( r->z[n - 1] ) < 1e-9 );
+}
