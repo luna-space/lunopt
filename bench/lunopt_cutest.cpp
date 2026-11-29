@@ -9,7 +9,8 @@
 //   lunopt_cutest --problem DIR --solver lunopt|ipopt|none|OTHER --record FILE [--max-iterations 3000]
 //                 [--max-seconds 300] [--tolerance 1e-8] [--ipopt LIBRARY] [--point yes] [--log yes]
 //                 [--hessian exact|differences|derived|updates|updates-differences] [--central yes|no]
-//                 [--options NAME=VALUE,...] [--start FILE] [--fallback no]
+//                 [--options NAME=VALUE,...] [--start FILE] [--fallback no] [--factor auto|supernodal|simplicial]
+//                 [--threads N]
 //
 // --hessian: LUNOPT's Hessian CUTEst's (exact), or by differences of the gradient (differences.hpp) on CUTEst's
 // pattern (differences) or on the one the first derivatives' structure gives (derived), or by quasi-Newton updates of
@@ -173,6 +174,8 @@ struct Arguments
     bool central{ true };          // the differences central (LUNOPT's default), else forward
     bool fallback{ true };         // LUNOPT's feasibility fallback (19), (20)
     std::string options{};         // another solver's settings, NAME=VALUE,... (extra.hpp)
+    std::string factor{ "auto" };  // LUNOPT's KKT factor: auto, supernodal or simplicial (SqpOptions::kkt_factor)
+    int threads{ 1 };              // LUNOPT's threads (SqpOptions::threads)
     std::filesystem::path start{}; // a start in place of CUTEst's
 };
 
@@ -201,6 +204,8 @@ std::optional< Arguments > parse( int argc, char** argv )
             { "--central", [&a]( const std::string& v ) { a.central = v == "yes"; } },
             { "--fallback", [&a]( const std::string& v ) { a.fallback = v != "no"; } },
             { "--options", [&a]( const std::string& v ) { a.options = v; } },
+            { "--factor", [&a]( const std::string& v ) { a.factor = v; } },
+            { "--threads", [&a]( const std::string& v ) { a.threads = std::stoi( v ); } },
             { "--start", [&a]( const std::string& v ) { a.start = v; } },
         };
         for ( const auto& [key, value] : given )
@@ -315,7 +320,8 @@ int main( int argc, char** argv )
         std::fputs(
             "usage: lunopt_cutest --problem DIR --solver lunopt|ipopt|none --record FILE [--max-iterations N] "
             "[--max-seconds S] [--tolerance T] [--ipopt LIBRARY] [--point yes] [--log yes] [--hessian H] "
-            "[--central yes|no] [--options NAME=VALUE,...] [--start FILE]\n",
+            "[--central yes|no] [--options NAME=VALUE,...] [--start FILE] [--factor auto|supernodal|simplicial] "
+            "[--threads N]\n",
             stderr );
         return 2;
     }
@@ -428,6 +434,10 @@ int main( int argc, char** argv )
         lunopt::SqpOptions options{ .max_iterations = args->max_iterations, .optimality = args->tolerance };
         options.fallback = args->fallback;
         options.max_seconds = args->max_seconds; // LUNOPT's own limit, as IPOPT's max_cpu_time
+        options.kkt_factor = args->factor == "simplicial"   ? lunopt::KktFactor::Simplicial
+                             : args->factor == "supernodal" ? lunopt::KktFactor::Supernodal
+                                                            : lunopt::KktFactor::Auto;
+        options.threads = args->threads;
         if ( args->log )
         {
             std::println( stderr, "{}", lunopt::sqp_heading() );

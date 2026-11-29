@@ -56,6 +56,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -66,6 +67,7 @@
 
 #include "lunopt/error.hpp"
 #include "lunopt/sparse.hpp"
+#include "lunopt/sparse_ldlt.hpp"
 #include "lunopt/sqp.hpp"
 
 // A benchmark's hook: a build that defines LUNOPT_BENCH_SOLVER (never a product build) and has lunopt_bench_solver.hpp
@@ -242,6 +244,115 @@ inline void rescale( Scaling& scaling, Point& at )
     return ( ( at.g - s.target ).cwiseAbs().array() <= s.tolerance.array() ).all();
 }
 
+// The KKT systems' factors of a solve (SqpOptions::kkt_factor Supernodal, or Auto for a system of at least `large`
+// rows): LUNOPT's supernodal LDL^T on the solve's threads (made at the first such system), the analyses of the last
+// few patterns kept (a solve's systems share one or two patterns: (7)'s and the projection's). A Kkt made while a
+// solve's factors are current on its thread takes them where they are for its size, else Eigen's SimplicialLDLT.
+class KktFactors
+{
+public:
+    static constexpr Eigen::Index large = 20'000;
+
+    KktFactors( int threads, KktFactor kind )
+        : threads_{ threads > 0 ? threads : std::max( 1, static_cast< int >( std::thread::hardware_concurrency() ) ) }
+        , kind_{ kind }
+    {
+    }
+
+    // Whether a system of `rows` rows takes the supernodal factor.
+    [[nodiscard]] bool supernodal_for( Eigen::Index rows ) const noexcept
+    {
+        return kind_ == KktFactor::Supernodal || ( kind_ == KktFactor::Auto && rows >= large );
+    }
+
+    // The threads' helpers, made at the first need (none on one thread).
+    [[nodiscard]] SparseLdlt::Workers* workers()
+    {
+        if ( !workers_ && threads_ > 1 )
+        {
+            workers_ = std::make_shared< SparseLdlt::Workers >( threads_ - 1 );
+        }
+        return workers_.get();
+    }
+
+    // A factor for the matrix, the matrix padded to the pattern analysed (explicit zeros): an analysis kept whose
+    // pattern holds the matrix's, else a new one of the union of the matrix's pattern and the last analysis's of its
+    // size (a problem that leaves out the entries that are zero at a point moves the pattern a little at every
+    // iteration).
+    [[nodiscard]] SparseLdlt factor_for( LowerMatrix& k )
+    {
+        for ( auto it = analyses_.begin(); it != analyses_.end(); ++it )
+        {
+            if ( auto padded = ( *it )->padded( k ) )
+            {
+                k = std::move( *padded );
+                std::rotate( analyses_.begin(), it, it + 1 );
+                (void)workers();
+                return SparseLdlt{ analyses_.front(), workers_ };
+            }
+        }
+        const auto same = std::ranges::find_if( analyses_, [&]( const auto& a ) { return a->size() == k.rows(); } );
+        auto analysis = std::make_shared< const SparseLdlt::Analysis >(
+            same != analyses_.end() ? ( *same )->joined( k ) : k, threads_ );
+        // The analysed pattern holds k's (the union with it); k's own where it should not.
+        if ( auto padded = analysis->padded( k ) )
+        {
+            k = std::move( *padded );
+        }
+        else
+        {
+            analysis = std::make_shared< const SparseLdlt::Analysis >( k, threads_ );
+        }
+        analyses_.insert( analyses_.begin(), std::move( analysis ) );
+        if ( analyses_.size() > 4 )
+        {
+            analyses_.pop_back();
+        }
+        (void)workers();
+        return SparseLdlt{ analyses_.front(), workers_ };
+    }
+
+    [[nodiscard]] int threads() const noexcept { return threads_; }
+
+private:
+    int threads_;
+    KktFactor kind_;
+    std::shared_ptr< SparseLdlt::Workers > workers_;
+    std::vector< std::shared_ptr< const SparseLdlt::Analysis > > analyses_;
+};
+
+// The factors of the solve under way on this thread (none: Eigen's SimplicialLDLT): minimise_sparse's, through every
+// KKT system its iterations, restoration and fallback make.
+[[nodiscard]] inline KktFactors*& current_factors() noexcept
+{
+    thread_local KktFactors* factors = nullptr;
+    return factors;
+}
+
+// The solve's factors current on this thread while it lasts (an inner solve, the restoration's, keeps its outer's).
+class FactorsScope
+{
+public:
+    explicit FactorsScope( const SqpOptions& options )
+        : saved_{ current_factors() }
+    {
+        if ( saved_ == nullptr && options.kkt_factor != KktFactor::Simplicial )
+        {
+            own_.emplace( options.threads, options.kkt_factor );
+            current_factors() = &*own_;
+        }
+    }
+    FactorsScope( const FactorsScope& ) = delete;
+    FactorsScope& operator=( const FactorsScope& ) = delete;
+    FactorsScope( FactorsScope&& ) = delete;
+    FactorsScope& operator=( FactorsScope&& ) = delete;
+    ~FactorsScope() { current_factors() = saved_; }
+
+private:
+    KktFactors* saved_;
+    std::optional< KktFactors > own_;
+};
+
 // The KKT system (7) and its factor. J's rows are equilibrated inside (by the reciprocals of their largest
 // entries): the equations solved and the multipliers returned are the unscaled system's.
 class Kkt
@@ -314,7 +425,7 @@ public:
         Eigen::VectorXd scaled = rhs;
         scaled.tail( m_ ) = rows_.cwiseProduct( rhs.tail( m_ ) );
         const double size = std::max( scaled.cwiseAbs().maxCoeff(), 1e-300 );
-        Eigen::VectorXd x = ldlt_.solve( scaled );
+        Eigen::VectorXd x = base_solve( scaled );
         double before = std::numeric_limits< double >::infinity();
         for ( int r = 0; r < 20; ++r )
         {
@@ -325,7 +436,7 @@ public:
                 break;
             }
             before = now;
-            x += ldlt_.solve( residual );
+            x += base_solve( residual );
         }
         x.tail( m_ ) = rows_.cwiseProduct( x.tail( m_ ) );
         return x;
@@ -387,7 +498,16 @@ private:
         }
         k_.resize( n_ + m_, n_ + m_ );
         k_.setFromTriplets( entries.begin(), entries.end() );
-        ldlt_.compute( k_ );
+        if ( current_factors() != nullptr && current_factors()->supernodal_for( n_ + m_ ) )
+        {
+            supernodal_.emplace( current_factors()->factor_for( k_ ) );
+            workers_ = current_factors()->workers();
+        }
+        else
+        {
+            ldlt_.analyzePattern( k_ );
+        }
+        numeric();
         assembled_ = true;
         diagonal_.resize( static_cast< std::size_t >( n_ ) );
         w_diagonal_ = Eigen::VectorXd::Zero( n_ );
@@ -426,13 +546,45 @@ private:
         {
             values[diagonal_[static_cast< std::size_t >( i )]] = w_diagonal_[i] + ( sigma[i] + delta_w + delta_s );
         }
-        ldlt_.factorize( k_ );
+        numeric();
         return inertia();
+    }
+
+    // The numeric factor of k_, by the solve's supernodal factor or Eigen's.
+    void numeric()
+    {
+        if ( supernodal_ )
+        {
+            (void)supernodal_->factor( k_ );
+        }
+        else
+        {
+            ldlt_.factorize( k_ );
+        }
+    }
+
+    [[nodiscard]] Eigen::VectorXd base_solve( const Eigen::VectorXd& rhs ) const
+    {
+        if ( supernodal_ )
+        {
+            return supernodal_->solve( rhs );
+        }
+        return ldlt_.solve( rhs );
     }
 
     // Whether the factor exists, and its inertia ( n, m, 0 ).
     [[nodiscard]] bool inertia()
     {
+        if ( supernodal_ )
+        {
+            factored_ = supernodal_->factored();
+            if ( !factored_ )
+            {
+                return false;
+            }
+            const Inertia signs = supernodal_->inertia();
+            return signs.positive == n_ && signs.negative == m_;
+        }
         factored_ = ldlt_.info() == Eigen::Success && ldlt_.vectorD().allFinite();
         if ( !factored_ )
         {
@@ -447,10 +599,84 @@ private:
     // The unregularised, equilibrated matrix times x.
     [[nodiscard]] Eigen::VectorXd product( const Eigen::VectorXd& x ) const
     {
+        if ( supernodal_ )
+        {
+            return rows_product( x );
+        }
         Eigen::VectorXd out( n_ + m_ );
         out.head( n_ ) = curvature( x.head( n_ ), delta_w_ ) + sigma_.cwiseProduct( x.head( n_ ) ) +
                          equilibrated_.transpose() * x.tail( m_ );
         out.tail( m_ ) = equilibrated_ * x.head( n_ );
+        return out;
+    }
+
+    // The product by the unregularised, equilibrated matrix row by row (the supernodal factor's, on its threads where
+    // it has them): [ W, J^T; J, 0 ] by rows (made at the first product), its rows' sums in their order whichever
+    // thread forms them, then Sigma + delta_w on the first block's diagonal: the same bits for any number of threads.
+    [[nodiscard]] Eigen::VectorXd rows_product( const Eigen::VectorXd& x ) const
+    {
+        if ( full_.rows() == 0 )
+        {
+            std::vector< Eigen::Triplet< double, std::int64_t > > entries;
+            entries.reserve( static_cast< std::size_t >( 2 * ( w_->nonZeros() + equilibrated_.nonZeros() ) ) );
+            for ( Eigen::Index k = 0; k < w_->outerSize(); ++k )
+            {
+                for ( SparseMatrix::InnerIterator it( *w_, k ); it; ++it )
+                {
+                    if ( it.row() > it.col() )
+                    {
+                        entries.emplace_back( it.row(), it.col(), it.value() );
+                        entries.emplace_back( it.col(), it.row(), it.value() );
+                    }
+                    else if ( it.row() == it.col() )
+                    {
+                        entries.emplace_back( it.row(), it.col(), it.value() );
+                    }
+                }
+            }
+            for ( Eigen::Index k = 0; k < equilibrated_.outerSize(); ++k )
+            {
+                for ( SparseMatrix::InnerIterator it( equilibrated_, k ); it; ++it )
+                {
+                    entries.emplace_back( n_ + it.row(), it.col(), it.value() );
+                    entries.emplace_back( it.col(), n_ + it.row(), it.value() );
+                }
+            }
+            full_.resize( n_ + m_, n_ + m_ );
+            full_.setFromTriplets( entries.begin(), entries.end() );
+        }
+        Eigen::VectorXd out( n_ + m_ );
+        const Eigen::Index size = n_ + m_;
+        constexpr Eigen::Index blocks = 64;
+        const std::function< void( std::int64_t ) > block = [&]( std::int64_t b )
+        {
+            const Eigen::Index first = size * b / blocks;
+            const Eigen::Index last = size * ( b + 1 ) / blocks;
+            const std::int64_t* outer = full_.outerIndexPtr();
+            const std::int64_t* inner = full_.innerIndexPtr();
+            const double* values = full_.valuePtr();
+            for ( Eigen::Index i = first; i < last; ++i )
+            {
+                double sum = 0.0;
+                for ( std::int64_t k = outer[i]; k < outer[i + 1]; ++k )
+                {
+                    sum += values[k] * x[inner[k]];
+                }
+                out[i] = sum;
+            }
+        };
+        if ( workers_ != nullptr )
+        {
+            workers_->for_each( blocks, block );
+        }
+        else
+        {
+            for ( Eigen::Index b = 0; b < blocks; ++b )
+            {
+                block( b );
+            }
+        }
+        out.head( n_ ) += ( sigma_.array() + delta_w_ ).matrix().cwiseProduct( x.head( n_ ) );
         return out;
     }
 
@@ -475,6 +701,9 @@ private:
     using Kkt64 = Eigen::SparseMatrix< double, Eigen::ColMajor, std::int64_t >;
     Kkt64 k_;
     Eigen::SimplicialLDLT< Kkt64, Eigen::Lower, Eigen::AMDOrdering< std::int64_t > > ldlt_;
+    std::optional< SparseLdlt > supernodal_;
+    SparseLdlt::Workers* workers_{ nullptr };
+    mutable Eigen::SparseMatrix< double, Eigen::RowMajor, std::int64_t > full_;
 };
 
 // IPOPT's inertia correction (8): delta_w = 0 if that factor is right, else from 1e-4 (or a third of the last) by 100
@@ -2739,6 +2968,7 @@ inline std::expected< SqpResult, Error > solve(
         return std::move( *other );
     }
 #endif
+    const detail::sparse_sqp_impl::FactorsScope factors{ options };
     if ( const auto scaled = detail::sparse_sqp_impl::large_starts_scaled( p, z, options.scale_large_starts ) )
     {
         return detail::sparse_sqp_impl::solve( *scaled, z, options, {} );

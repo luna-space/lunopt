@@ -514,6 +514,31 @@ TEST_CASE( "The sparse SQP: the double integrator by Hermite–Simpson", "[probl
     }
 }
 
+TEST_CASE(
+    "The sparse SQP's KKT factors: the supernodal one on any threads, against Eigen's (7)", "[problem][sqp][sparse]" )
+{
+    const DoubleIntegrator d{ 1000 };
+    const pr::SparseProblem p = d.problem();
+    const VectorXd z0 = VectorXd::Zero( d.unknowns() );
+    const auto one =
+        pr::minimise_sparse( p, z0, { .optimality = 1e-12, .kkt_factor = pr::KktFactor::Supernodal, .threads = 1 } );
+    const auto three =
+        pr::minimise_sparse( p, z0, { .optimality = 1e-12, .kkt_factor = pr::KktFactor::Supernodal, .threads = 3 } );
+    const auto eigen = pr::minimise_sparse( p, z0, { .optimality = 1e-12, .kkt_factor = pr::KktFactor::Simplicial } );
+    const auto automatic = pr::minimise_sparse( p, z0, { .optimality = 1e-12 } );
+    REQUIRE( one );
+    REQUIRE( three );
+    REQUIRE( eigen );
+    REQUIRE( automatic );
+    CHECK( one->converged );
+    CHECK( three->z == one->z );
+    CHECK( three->iterations == one->iterations );
+    CHECK( std::abs( one->f - eigen->f ) < 1e-10 );
+    CHECK( ( one->z - eigen->z ).cwiseAbs().maxCoeff() < 1e-8 );
+    // Auto: Eigen's below 20 000 rows (this system has about 7000).
+    CHECK( automatic->z == eigen->z );
+}
+
 TEST_CASE( "The SQP: a wrong Jacobian is found before the solve", "[problem][sqp]" )
 {
     const HsProblem hs40 = hock_schittkowski()[2];

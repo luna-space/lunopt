@@ -100,8 +100,25 @@ with `δ = max( δ_w, δ_t )`, the inertia correction (8) or the trust region's 
      [ Ĵ             0  ] [ λ ]  =  [ −c   ]
 ```
 
-by a sparse LDLᵀ factor without pivoting (Eigen's `SimplicialLDLT`, the approximate minimum degree ordering), with Σ
-diagonal (0 for the equality-constrained step; the bounds' terms in (9) and (10)). Inside the factor, Ĵ's rows are
+by a sparse LDLᵀ factor without pivoting, with Σ diagonal (0 for the equality-constrained step; the bounds' terms in
+(9) and (10)). The factor is LUNOPT's own (`sparse_ldlt.hpp`), supernodal and multifrontal (Duff and Reid 1983; Liu
+1992): the approximate minimum degree ordering (Eigen's, as Eigen's `SimplicialLDLT` orders), the elimination tree and
+its postorder, the columns' counts by their row subtrees, the fundamental supernodes and their relaxed amalgamation
+(CHOLMOD's published rule: a supernode absorbs its last child where the merged block keeps few explicit zeros), then
+each supernode's front assembled from the matrix's entries and its children's contributions, in the children's order,
+and factored dense by Eigen's matrix products. The fronts of independent subtrees run on threads (`SqpOptions::threads`;
+small subtrees one task each), and so do the solves (forward with each supernode passing its update of the rows below
+it to its parent, backward from the roots) and the products of iterative refinement (row by row); each front's, each
+row's arithmetic is the same whichever thread does it, so the answer is the same to the bit for any number of threads.
+On a KKT system of 75 088 rows from an optimal control problem with some 23 000 box-bounded unknowns, Eigen's
+simplicial factor took 47 ms, this one 22 ms on one thread and 4 ms on 13, and its solve 2.3 ms against 6 ms. Eigen's
+`SimplicialLDLT` stays, and by default (`SqpOptions::kkt_factor`, `Auto`) takes the systems of fewer than 20 000 rows:
+there the supernodal factor's fronts are a few columns wide, and its fixed cost a front makes it up to 1.5 times
+slower on one thread than Eigen's (the discretised control problems of CUTEst: OPTCDEG3, TRAINF), while the arithmetic
+of small systems stays the same to the bit as before it. The analysis is kept across a solve's systems: a matrix
+whose pattern lies within one analysed is padded with explicit zeros to it, and a new analysis covers the union with
+the last one, since a problem that leaves out the entries that are zero at its point moves the pattern a little at
+every iteration (57 analyses for 59 systems until then). Inside the factor, Ĵ's rows are
 equilibrated by their largest entries, and static regularisations `+δ_s` on the first block and `−δ_c` on the second
 (`δ_s = δ_c = 10^-8`) make the matrix quasi-definite where W is positive definite, which keeps a factor without pivoting
 stable (Gill, Saunders and Shinnerl 1996); iterative refinement against the matrix without them takes them out of the
@@ -557,8 +574,12 @@ start. A restoration's iterations are marked.
   Grötschel, Krumke, Rambau (eds.), Online Optimization of Large Scale Systems, Springer (2001).
 - Büskens, Wassel, "The ESA NLP solver WORHP", in Fasano, Pintér (eds.), Modeling and Optimization in Space
   Engineering, Springer Optimization and Its Applications 73 (2013).
+- Chen, Davis, Hager, Rajamanickam, "Algorithm 887: CHOLMOD, supernodal sparse Cholesky factorization and
+  update/downdate", ACM Transactions on Mathematical Software 35 (2008).
 - Curtis, Powell, Reid, "On the estimation of sparse Jacobian matrices", Journal of the Institute of Mathematics and
   its Applications 13 (1974).
+- Duff, Reid, "The multifrontal solution of indefinite sparse symmetric linear equations", ACM Transactions on
+  Mathematical Software 9 (1983).
 - Fiacco, Introduction to Sensitivity and Stability Analysis in Nonlinear Programming, Academic Press (1983).
 - Fletcher, Leyffer, "Nonlinear programming without a penalty function", Mathematical Programming 91 (2002).
 - Gill, Saunders, Shinnerl, "On the stability of Cholesky factorization for symmetric quasidefinite systems", SIAM
@@ -568,6 +589,7 @@ start. A restoration's iterations are marked.
 - Levenberg, "A method for the solution of certain non-linear problems in least squares", Quarterly of Applied
   Mathematics 2 (1944); Marquardt, "An algorithm for least-squares estimation of nonlinear parameters", Journal of the
   Society for Industrial and Applied Mathematics 11 (1963).
+- Liu, "The multifrontal method for sparse matrix solution: theory and practice", SIAM Review 34 (1992).
 - Mehrotra, "On the implementation of a primal-dual interior point method", SIAM Journal on Optimization 2 (1992).
 - Nocedal, Wright, Numerical Optimization, second edition, Springer (2006).
 - Powell, "A fast algorithm for nonlinearly constrained optimization calculations", in Watson (ed.), Numerical

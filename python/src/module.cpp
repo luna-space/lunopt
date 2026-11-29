@@ -568,7 +568,42 @@ void bind_types( nb::module_& m )
         .def_rw( "negligible", &lunopt::SqpOptions::negligible )
         .def_rw( "warm", &lunopt::SqpOptions::warm )
         .def_rw( "fallback", &lunopt::SqpOptions::fallback )
-        .def_rw( "max_seconds", &lunopt::SqpOptions::max_seconds );
+        .def_rw( "max_seconds", &lunopt::SqpOptions::max_seconds )
+        .def_rw( "threads", &lunopt::SqpOptions::threads )
+        .def_prop_rw(
+            "factor",
+            []( const lunopt::SqpOptions& o )
+            {
+                switch ( o.kkt_factor )
+                {
+                case lunopt::KktFactor::Supernodal:
+                    return std::string( "supernodal" );
+                case lunopt::KktFactor::Simplicial:
+                    return std::string( "simplicial" );
+                case lunopt::KktFactor::Auto:
+                    break;
+                }
+                return std::string( "auto" );
+            },
+            []( lunopt::SqpOptions& o, const std::string& name )
+            {
+                if ( name == "auto" )
+                {
+                    o.kkt_factor = lunopt::KktFactor::Auto;
+                }
+                else if ( name == "supernodal" )
+                {
+                    o.kkt_factor = lunopt::KktFactor::Supernodal;
+                }
+                else if ( name == "simplicial" )
+                {
+                    o.kkt_factor = lunopt::KktFactor::Simplicial;
+                }
+                else
+                {
+                    throw nb::value_error( "lunopt: the factor is auto, supernodal or simplicial" );
+                }
+            } );
     nb::class_< lunopt::SqpIteration >( m, "Iteration", "One iteration of the sparse SQP, as its log reports it." )
         .def_ro( "iteration", &lunopt::SqpIteration::iteration )
         .def_ro( "objective", &lunopt::SqpIteration::objective )

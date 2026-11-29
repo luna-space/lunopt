@@ -115,6 +115,17 @@ struct SqpIteration
         it.hessian ? "*" : "", it.evaluations, it.seconds, sqp_marker( it ) );
 }
 
+// The sparse SQP's KKT factor (SqpOptions::kkt_factor): LUNOPT's supernodal LDL^T (sparse_ldlt.hpp), Eigen's
+// SimplicialLDLT, or the former for systems of at least 20 000 rows and the latter below (Auto): on small systems the
+// supernodal factor's fronts are a few columns wide and Eigen's is as fast or faster, on large ones the supernodal one
+// is about twice as fast on one thread and runs on threads.
+enum class KktFactor : std::uint8_t
+{
+    Auto,
+    Supernodal,
+    Simplicial
+};
+
 struct SqpOptions
 {
     int max_iterations{ 200 };
@@ -146,6 +157,10 @@ struct SqpOptions
     double max_seconds{ std::numeric_limits< double >::infinity() };
     // The sparse SQP only: called with each iteration as it ends (SqpIteration); none: quiet.
     std::function< void( const SqpIteration& ) > progress{};
+    // The sparse SQP only: the KKT system's factor (docs/algorithm.md (7); KktFactor), and the supernodal factor's
+    // threads (0: the machine's hardware threads); the answer is the same for any number of threads.
+    KktFactor kkt_factor{ KktFactor::Auto };
+    int threads{ 1 };
 };
 
 // Why a solve stopped (docs/algorithm.md section 4; a benchmark's run that is not solved is sorted by it). An error

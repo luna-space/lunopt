@@ -104,7 +104,8 @@ if(LUNOPT_BUILD_TESTS)
     target_link_libraries(lunopt_headers PRIVATE lunopt::lunopt)
     target_compile_options(lunopt_headers PRIVATE ${_lunopt_warnings})
 
-    add_executable(lunopt_tests tests/test_ad.cpp tests/test_dense.cpp tests/test_diagnosis.cpp tests/test_sqp.cpp)
+    add_executable(lunopt_tests tests/test_ad.cpp tests/test_dense.cpp tests/test_diagnosis.cpp tests/test_sparse_ldlt.cpp
+        tests/test_sqp.cpp)
     target_link_libraries(lunopt_tests PRIVATE lunopt::lunopt Catch2::Catch2WithMain)
     target_compile_options(lunopt_tests PRIVATE ${_lunopt_warnings})
     catch_discover_tests(lunopt_tests TEST_PREFIX "lunopt: " DISCOVERY_MODE PRE_TEST)

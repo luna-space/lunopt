@@ -143,6 +143,8 @@ def run(name, d, solver, args):
                "--tolerance", str(args.tolerance)]
     if solver == "lunopt":
         command += ["--hessian", args.hessian, "--central", "no" if args.forward else "yes"]
+        if args.factor != "auto" or args.threads != 1:  # the defaults (older drivers take neither)
+            command += ["--factor", args.factor, "--threads", str(args.threads)]
     if solver not in ("lunopt", "ipopt") and args.options:
         command += ["--options", args.options]
     try:
@@ -193,6 +195,9 @@ def main():
                         help="LUNOPT's Hessian: CUTEst's, or by differences on CUTEst's pattern or the derived one, or "
                              "by quasi-Newton updates from zero or from differences on the derived pattern")
     parser.add_argument("--forward", action="store_true", help="the differences forward (one gradient a group)")
+    parser.add_argument("--factor", choices=["auto", "supernodal", "simplicial"], default="auto",
+                        help="LUNOPT's KKT factor: its own supernodal one, Eigen's SimplicialLDLT, or by size (auto)")
+    parser.add_argument("--threads", type=int, default=1, help="LUNOPT's threads a run (its factor's and solves')")
     parser.add_argument("--options", help="another solver's settings by name, NAME=VALUE,... (its defaults otherwise)")
     parser.add_argument("--release", help="another solver's name and version in the results' file name (default: its "
                                           "name)")

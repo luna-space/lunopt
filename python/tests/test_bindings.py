@@ -116,6 +116,22 @@ class ReadmeTest(unittest.TestCase):
         self.assertGreater(r.counters.factors, 0)
 
 
+class FactorTest(unittest.TestCase):
+    def test_each_factor_and_any_threads(self):
+        """The KKT system's factor: LUNOPT's supernodal one on any number of threads, the same answer to the bit;
+        Eigen's simplicial one (auto's for a problem this small), the same optimum."""
+        one = lunopt.minimise(hs71(), [1.0, 5.0, 5.0, 1.0], factor="supernodal")
+        three = lunopt.minimise(hs71(), [1.0, 5.0, 5.0, 1.0], factor="supernodal", threads=3)
+        np.testing.assert_array_equal(one.x, three.x)
+        simplicial = lunopt.minimise(hs71(), [1.0, 5.0, 5.0, 1.0], factor="simplicial")
+        auto = lunopt.minimise(hs71(), [1.0, 5.0, 5.0, 1.0])
+        np.testing.assert_array_equal(auto.x, simplicial.x)
+        self.assertTrue(simplicial.converged, simplicial.stop)
+        self.assertAlmostEqual(simplicial.f, one.f, delta=1e-9)
+        with self.assertRaises(ValueError):
+            lunopt.minimise(hs71(), [1.0, 5.0, 5.0, 1.0], factor="pardiso")
+
+
 class RangesTest(unittest.TestCase):
     def test_hs71(self):
         r = lunopt.minimise(hs71(), [1.0, 5.0, 5.0, 1.0])

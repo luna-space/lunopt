@@ -353,6 +353,8 @@ def minimise(
     max_halvings: int = 30,
     fallback: bool = True,
     max_seconds: float = math.inf,
+    threads: int = 1,
+    factor: str = "auto",
     central: bool = True,
     quasi_newton_start: str = "zero",
     progress: bool | Callable[[Iteration], None] | None = None,
@@ -372,7 +374,10 @@ def minimise(
         feasibility fallback (its best feasible point met kept, or one sought from x0; then iterations that keep the
         constraints met: stop "feasible" where they do not converge). max_seconds: the sparse SQP's time limit (its
         iterations end at the first one begun after it; the answer is the best feasible point met where the last
-        point does not meet the constraints or is worse, stop "time"; inf: none). central: the differences central (two gradients a group, about
+        point does not meet the constraints or is worse, stop "time"; inf: none). threads: the sparse SQP's KKT factor
+        and solves on this many threads (0: the machine's; the answer is the same for any number). factor: the KKT
+        system's factor, "supernodal" (LUNOPT's), "simplicial" (Eigen's) or "auto" (the former for systems of at least
+        20 000 rows, the latter below). central: the differences central (two gradients a group, about
         1e-11 of the entries; False: forward, one a group, about 1e-8). quasi_newton_start: the quasi-Newton's first
         Hessian, "zero" or "differences" (every function's by one round of differences at x0, on `hessian_pattern`).
     progress: True prints the sparse SQP's log as it solves; a function is called with each `Iteration`.
@@ -399,6 +404,8 @@ def minimise(
         max_halvings=max_halvings,
         fallback=fallback,
         max_seconds=max_seconds,
+        threads=threads,
+        factor=factor,
     )
     groups, widened, updates, skipped = 0, False, 0, 0
     if method == "bfgs":
