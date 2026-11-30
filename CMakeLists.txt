@@ -110,11 +110,17 @@ if(LUNOPT_BUILD_TESTS)
     target_compile_options(lunopt_tests PRIVATE ${_lunopt_warnings})
     catch_discover_tests(lunopt_tests TEST_PREFIX "lunopt: " DISCOVERY_MODE PRE_TEST)
 
-    # The README's example.
+    # The README's example and the guide's (docs/guide), each a program that checks its own answer.
     add_executable(lunopt_readme examples/readme.cpp)
     target_link_libraries(lunopt_readme PRIVATE lunopt::lunopt)
     target_compile_options(lunopt_readme PRIVATE ${_lunopt_warnings})
     add_test(NAME "lunopt: the README's example" COMMAND lunopt_readme)
+    foreach(_example IN ITEMS getting_started problem_by_hand hessians optimal_control diagnosis_and_sensitivity)
+        add_executable(lunopt_example_${_example} examples/${_example}.cpp)
+        target_link_libraries(lunopt_example_${_example} PRIVATE lunopt::lunopt)
+        target_compile_options(lunopt_example_${_example} PRIVATE ${_lunopt_warnings})
+        add_test(NAME "lunopt: example ${_example}.cpp" COMMAND lunopt_example_${_example})
+    endforeach()
 endif()
 
 if(LUNOPT_PYTHON)

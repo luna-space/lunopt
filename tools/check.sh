@@ -4,7 +4,8 @@
 # not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 # The gate: run it before committing, chained with the commit. GCC at -O2 with assertions, Clang, Clang with the
 # address and undefined-behaviour sanitizers, each built and tested; clang-format and clang-tidy (every translation
-# unit: the tests and one per header). `tools/check.sh <preset>` builds and tests one preset alone.
+# unit: the tests and one per header); the guide's quoted code against its examples. `tools/check.sh <preset>` builds
+# and tests one preset alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -43,9 +44,9 @@ run_licence() {
     while IFS= read -r f; do
         head -4 "$f" | grep -q 'SPDX-License-Identifier: MPL-2.0' || missing+=("$f")
     done < <(git ls-files --cached --others --exclude-standard -- 'include/*.hpp' 'tests/*.cpp' 'examples/*.cpp' \
-        'python/*.cpp' 'python/*.py' 'python/CMakeLists.txt' 'tools/*.sh' 'tools/*.py' 'CMakeLists.txt' 'cmake/*.cmake' \
-        'cmake/*.in' 'bench/*.hpp' 'bench/*.cpp' 'bench/*.py' 'bench/CMakeLists.txt' '.github/*.yml' 'pyproject.toml' \
-        ':!bench/internal')
+        'python/*.cpp' 'python/*.py' 'python/CMakeLists.txt' 'tools/*.sh' 'tools/*.py' 'examples/*.py' \
+        'CMakeLists.txt' 'cmake/*.cmake' 'cmake/*.in' 'bench/*.hpp' 'bench/*.cpp' 'bench/*.py' 'bench/CMakeLists.txt' \
+        '.github/*.yml' 'pyproject.toml' ':!bench/internal')
     if ((${#missing[@]})); then
         printf 'without the MPL-2.0 notice: %s\n' "${missing[@]}"
         failed+=("licence")
@@ -69,10 +70,16 @@ PY
     fi
 }
 
+run_docs() {
+    step "the guide's code (tools/check_docs.py)"
+    python3 tools/check_docs.py || failed+=("docs")
+}
+
 case "$mode" in
-    all) run_preset gate; run_preset clang; run_preset asan; run_format; run_licence; run_tidy ;;
+    all) run_preset gate; run_preset clang; run_preset asan; run_format; run_licence; run_docs; run_tidy ;;
     format) run_format ;;
     licence) run_licence ;;
+    docs) run_docs ;;
     *)   run_preset "$mode" ;;
 esac
 

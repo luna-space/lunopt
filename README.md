@@ -46,7 +46,7 @@ const auto r = lunopt::minimise_sparse( problem, Eigen::VectorXd{ { 2.0, 0.3 } }
 // r->z = ( 1, 1 ), r->converged; on failure, lunopt::diagnose( problem, *r ) says why.
 ```
 
-(`examples/readme.cpp`, run by the tests.) A large problem gives its sparse Jacobian and the Lagrangian's Hessian itself
+(`examples/readme.cpp`, run by the tests; [the guide](docs/guide/README.md) has more.) A large problem gives its sparse Jacobian and the Lagrangian's Hessian itself
 (`lunopt::SparseProblem`). With CMake:
 
 ```cmake
@@ -131,6 +131,9 @@ run them (`bench/`).
 
 ## Documentation
 
+- [The guide](docs/guide/README.md): installing, describing a problem, choosing the Hessian, solving, optimal control,
+  diagnosis, sensitivity, pygmo, and a reference of every option and result field, with examples in C++ and Python
+  ([examples/](examples), each built, run and checked by the tests).
 - [docs/algorithm.md](docs/algorithm.md): the algorithm, with the equations the code's comments cite.
 - [docs/benchmarks.md](docs/benchmarks.md): the measurements, on CUTEst's problems against IPOPT.
 - [CHANGELOG.md](CHANGELOG.md): every version's changes.
@@ -144,7 +147,6 @@ where it designs many-revolution low-thrust transfers. Next:
 - conda-forge, beside the Linux wheels on PyPI;
 - a stronger handling of inequality constraints, linear and nonlinear: 0.15.0 closed part of the gap to IPOPT on
   CUTEst's problems with inequalities, still the benchmarks' weakest part;
-- an API reference and a user's guide, with examples in C++ and Python;
 - LUNOPT as a pagmo algorithm in C++, beside the Python one for pygmo.
 
 ## Licence

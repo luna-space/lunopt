@@ -41,7 +41,8 @@ jobs:
           uv pip install --python .venv-python/bin/python nanobind==3.1.0 pygmo
       - name: Build and test (GCC 16)
         run: bash tools/check.sh gate
-      - name: Format and licence notices
+      - name: Format, licence notices and the guide's code
         run: |
           bash tools/check.sh format
           bash tools/check.sh licence
+          bash tools/check.sh docs

@@ -5,6 +5,16 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
+## Unreleased
+
+- **The guide** ([docs/guide](docs/guide/README.md)): installing, describing a problem, choosing the Hessian, solving
+  (options, results, the log, why a solve stopped), optimal control, diagnosis, sensitivity, pygmo, and a reference of
+  every option and result field. Its code is eleven programs in [examples/](examples), in C++ and Python, which the
+  tests build, run and check; `tools/check_docs.py` (in the gate and the CI) keeps the quoted code equal to them.
+- **No leak report at Python's exit**: a script that kept its pygmo algorithm at module level printed nanobind's
+  "leaked instances" list when the interpreter ended (pygmo frees the algorithm, and the result it holds, after
+  LUNOPT's module); the module no longer reports them.
+
 ## 0.20.0 (2026-11-30)
 
 The limited-memory BFGS, now Python's default for problems with a gradient and no Hessian, and Hessians with a

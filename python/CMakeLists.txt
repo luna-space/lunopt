@@ -50,4 +50,12 @@ if(LUNOPT_BUILD_TESTS)
     add_test(NAME "lunopt: Python"
         COMMAND "${Python_EXECUTABLE}" -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -v)
     set_tests_properties("lunopt: Python" PROPERTIES ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}/python")
+    # The guide's Python examples (docs/guide), each a program that checks its own answer (77: skipped, pygmo missing).
+    foreach(_example IN ITEMS getting_started problem_forms hessians optimal_control diagnosis_and_sensitivity
+            pygmo_algorithm)
+        add_test(NAME "lunopt: example ${_example}.py"
+            COMMAND "${Python_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/examples/${_example}.py")
+        set_tests_properties("lunopt: example ${_example}.py" PROPERTIES
+            ENVIRONMENT "PYTHONPATH=${PROJECT_BINARY_DIR}/python" SKIP_RETURN_CODE 77)
+    endforeach()
 endif()

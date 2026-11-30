@@ -792,6 +792,10 @@ NB_MODULE( _lunopt, m )
 {
     m.doc() = "LUNOPT's solvers on problems given as Python functions (the package lunopt's layer makes them).";
     m.attr( "__version__" ) = LUNOPT_VERSION;
+    // No leak report at the interpreter's exit: an object this module made (a result kept by the pygmo algorithm) may
+    // be held by another extension's (pygmo's algorithm) until after this module's teardown, which nanobind would
+    // report as a leak in every script that keeps its algorithm at module level.
+    nb::set_leak_warnings( false );
     // NOLINTNEXTLINE(bugprone-unused-raii,bugprone-throw-keyword-missing): registers lunopt.Error and its translation
     nb::exception< SolveError >( m, "Error" );
     bind_types( m );
