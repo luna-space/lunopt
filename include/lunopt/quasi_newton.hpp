@@ -61,6 +61,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <format>
 #include <iterator>
@@ -72,6 +73,7 @@
 #include <vector>
 
 #include <Eigen/Core>
+#include <Eigen/LU>
 #include <Eigen/SparseCore>
 
 #include "lunopt/differences.hpp"
@@ -91,6 +93,7 @@ enum class QuasiNewtonUpdate : std::uint8_t
 {
     SymmetricRankOne, // (Q1): each function's own curvature, of either sign; W for any weights
     DampedBfgs,       // (Q4): the Lagrangian's, dense and positive definite
+    LimitedBfgs,      // (Q5): (Q4) from the last `memory` pairs, in the compact form: no dense matrix
 };
 
 // NOLINTBEGIN(readability-redundant-member-init): explicit {} so that designated initialisers may omit them
@@ -103,6 +106,7 @@ struct QuasiNewtonOptions
     // (Q4): the most unknowns (the solver's, slacks included). The dense block's factor costs their cube: on CUTEst's
     // control problems 4 s an iteration at 600, 18 s at 1000, 150 s at 2000.
     std::size_t dense_limit{ 1000 };
+    std::size_t memory{ 6 };         // (Q5): the pairs kept
     DifferenceOptions differences{}; // the start's steps
 };
 
@@ -156,6 +160,9 @@ struct State
     RowMatrix last_jacobian{};
     std::vector< Element > elements{}; // the objective's, then the constraints' in their order
     Eigen::MatrixXd lagrangian{};      // (Q4)'s B
+    std::deque< std::pair< Eigen::VectorXd, Eigen::VectorXd > > pairs{}; // (Q5): ( s, y ), scaled, oldest first
+    double gamma{ 0.0 };                                                 // (Q5)'s B_0 = gamma I (0: none yet)
+    LowRank low{};                                                       // (Q5)'s u c u^T, scaled
     // A large objective's Hessian by differences: its groups, and its lower triangle at the last point.
     std::optional< HessianGroups > objective_groups{};
     std::vector< Triplet > objective_entries{};
@@ -928,6 +935,206 @@ inline void read_objective(
     return lower_of( s.lagrangian, scale );
 }
 
+// The unknowns' scales the problem gives (1 where none).
+[[nodiscard]] inline Eigen::VectorXd scales_of( const State& s, Eigen::Index n )
+{
+    Eigen::VectorXd scale( n );
+    for ( Eigen::Index j = 0; j < n; ++j )
+    {
+        const double v = s.inner.variables[static_cast< std::size_t >( j )].scale;
+        scale[j] = v > 0.0 && std::isfinite( v ) ? v : 1.0;
+    }
+    return scale;
+}
+
+// (Q5)'s compact form of the pairs ( s_i, r_i ) on gamma I: B = gamma I + u c u^T, u = [ gamma S, R ], c = -M^-1,
+// M = [ gamma S^T S, L; L^T, -D ], L the strictly lower triangle of S^T R, D its diagonal (Byrd, Nocedal and Schnabel
+// 1994; Nocedal and Wright (7.24)); none where M is singular to the rounding.
+[[nodiscard]] inline std::expected< LowRank, Error > compact_form(
+    const std::vector< Eigen::VectorXd >& steps, const std::vector< Eigen::VectorXd >& changes, double gamma )
+{
+    const auto k = static_cast< Eigen::Index >( steps.size() );
+    if ( k == 0 )
+    {
+        return LowRank{};
+    }
+    const Eigen::Index n = steps.front().size();
+    Eigen::MatrixXd big_s( n, k );
+    Eigen::MatrixXd big_r( n, k );
+    for ( Eigen::Index i = 0; i < k; ++i )
+    {
+        big_s.col( i ) = steps[static_cast< std::size_t >( i )];
+        big_r.col( i ) = changes[static_cast< std::size_t >( i )];
+    }
+    const Eigen::MatrixXd sr = big_s.transpose() * big_r;
+    Eigen::MatrixXd m = Eigen::MatrixXd::Zero( 2 * k, 2 * k );
+    m.topLeftCorner( k, k ) = gamma * big_s.transpose() * big_s;
+    Eigen::MatrixXd lower = sr.triangularView< Eigen::StrictlyLower >();
+    m.topRightCorner( k, k ) = lower;
+    m.bottomLeftCorner( k, k ) = lower.transpose();
+    m.bottomRightCorner( k, k ).diagonal() = -sr.diagonal();
+    const Eigen::FullPivLU< Eigen::MatrixXd > lu( m );
+    if ( !lu.isInvertible() )
+    {
+        return std::unexpected{ error( "the compact form's middle matrix is singular" ) };
+    }
+    LowRank out;
+    out.u.resize( n, 2 * k );
+    out.u.leftCols( k ) = gamma * big_s;
+    out.u.rightCols( k ) = big_r;
+    out.c = -lu.inverse();
+    out.c = 0.5 * ( out.c + out.c.transpose() ).eval();
+    if ( !out.c.allFinite() )
+    {
+        return std::unexpected{ error( "the compact form's middle matrix is singular" ) };
+    }
+    return out;
+}
+
+// (Q5): the pair ( s, y ) of this step kept (the oldest dropped beyond `memory`), and B made anew from the pairs kept
+// on gamma I, gamma = | y | / | s | of the newest pair whose curvature is positive (else the newest pair's), each
+// pair's y damped (Q4) on the B of the pairs before it; a pair whose damped curvature is not positive dropped (M is
+// nonsingular where every pair's is: Byrd, Nocedal and Schnabel, theorem 2.3; one that the rounding makes singular is
+// dropped too). In the unknowns' scales; true where the step's pair was kept.
+[[nodiscard]] inline bool limited_update( State& s, const Eigen::VectorXd& step, const Eigen::VectorXd& change )
+{
+    if ( !( step.squaredNorm() > 0.0 ) || !change.allFinite() || change.isZero( 0.0 ) )
+    {
+        return false;
+    }
+    s.pairs.emplace_back( step, change );
+    while ( s.pairs.size() > std::max< std::size_t >( s.options.memory, 1 ) )
+    {
+        s.pairs.pop_front();
+    }
+    double gamma = 0.0;
+    for ( auto it = s.pairs.rbegin(); it != s.pairs.rend() && !( gamma > 0.0 ); ++it )
+    {
+        gamma = it->first.dot( it->second ) > 0.0 ? it->second.norm() / it->first.norm() : 0.0;
+    }
+    if ( !( gamma > 0.0 ) || !std::isfinite( gamma ) )
+    {
+        gamma = change.norm() / step.norm();
+    }
+    std::vector< Eigen::VectorXd > steps;
+    std::vector< Eigen::VectorXd > damped;
+    LowRank b;
+    bool kept = true;
+    for ( std::size_t i = 0; i < s.pairs.size(); ++i )
+    {
+        const auto& [si, yi] = s.pairs[i];
+        Eigen::VectorXd bs = gamma * si;
+        if ( b.u.cols() > 0 )
+        {
+            bs += b.u * ( b.c * ( b.u.transpose() * si ) );
+        }
+        const double sbs = si.dot( bs );
+        const double sy = si.dot( yi );
+        const double theta = sy >= 0.2 * sbs ? 1.0 : 0.8 * sbs / ( sbs - sy );
+        Eigen::VectorXd r = theta * yi + ( 1.0 - theta ) * bs;
+        std::optional< LowRank > next;
+        if ( si.dot( r ) > 0.0 && r.allFinite() )
+        {
+            steps.push_back( si );
+            damped.push_back( std::move( r ) );
+            if ( auto formed = compact_form( steps, damped, gamma ) )
+            {
+                next = std::move( *formed );
+            }
+            else
+            {
+                steps.pop_back();
+                damped.pop_back();
+            }
+        }
+        if ( next )
+        {
+            b = std::move( *next );
+        }
+        else if ( i + 1 == s.pairs.size() )
+        {
+            kept = false;
+        }
+    }
+    s.gamma = gamma;
+    s.low = std::move( b );
+    if ( !kept )
+    {
+        s.pairs.pop_back();
+    }
+    return kept;
+}
+
+// W at z by (Q5): the pairs and the compact form updated where z is a new one; W's diagonal gamma / scale^2 as the
+// sparse Hessian, its low-rank part diag( 1 / scale ) u c u^T diag( 1 / scale ) by `low_rank_at` (zero at the first
+// point: the solver's regularisation makes the first step).
+[[nodiscard]] inline std::expected< SparseMatrix, Error > limited_hessian(
+    State& s, const Eigen::VectorXd& z, double sigma, const Eigen::VectorXd& y )
+{
+    const Eigen::VectorXd scale = scales_of( s, z.size() );
+    if ( !( s.last && same( s.last, z ) ) )
+    {
+        auto at = derivatives_at( s, z );
+        if ( !at )
+        {
+            return std::unexpected{ at.error() };
+        }
+        if ( s.last )
+        {
+            Eigen::VectorXd change = sigma * ( at->first - s.last_gradient );
+            if ( y.size() > 0 )
+            {
+                change += at->second.transpose() * y - s.last_jacobian.transpose() * y;
+            }
+            if ( limited_update(
+                     s, Eigen::VectorXd{ ( z - *s.last ).cwiseQuotient( scale ) },
+                     Eigen::VectorXd{ change.cwiseProduct( scale ) } ) )
+            {
+                ++s.counts->updates;
+            }
+            else
+            {
+                ++s.counts->skipped;
+            }
+        }
+        s.last = z;
+        s.last_gradient = std::move( at->first );
+        s.last_jacobian = std::move( at->second );
+    }
+    SparseMatrix out( z.size(), z.size() );
+    if ( s.gamma > 0.0 )
+    {
+        std::vector< Triplet > t;
+        t.reserve( static_cast< std::size_t >( z.size() ) );
+        for ( Eigen::Index j = 0; j < z.size(); ++j )
+        {
+            t.emplace_back( j, j, s.gamma / ( scale[j] * scale[j] ) );
+        }
+        out.setFromTriplets( t.begin(), t.end() );
+    }
+    out.makeCompressed();
+    return out;
+}
+
+// W's low-rank part at z (after its `limited_hessian` there).
+[[nodiscard]] inline std::expected< LowRank, Error > low_rank_at(
+    State& s, const Eigen::VectorXd& z, double sigma, const Eigen::VectorXd& y )
+{
+    if ( !( s.last && same( s.last, z ) ) )
+    {
+        if ( auto w = limited_hessian( s, z, sigma, y ); !w )
+        {
+            return std::unexpected{ w.error() };
+        }
+    }
+    if ( s.low.u.cols() == 0 )
+    {
+        return LowRank{};
+    }
+    const Eigen::VectorXd scale = scales_of( s, z.size() );
+    return LowRank{ .u = scale.cwiseInverse().asDiagonal() * s.low.u, .c = s.low.c };
+}
+
 // W at z: the elements started at the first point, updated where z is a new one (Q1, Q3), assembled (Q2).
 [[nodiscard]] inline std::expected< SparseMatrix, Error > hessian(
     State& s, const Eigen::VectorXd& z, double sigma, const Eigen::VectorXd& y )
@@ -941,6 +1148,10 @@ inline void read_objective(
     if ( s.options.update == QuasiNewtonUpdate::DampedBfgs )
     {
         return bfgs_hessian( s, z, sigma, y );
+    }
+    if ( s.options.update == QuasiNewtonUpdate::LimitedBfgs )
+    {
+        return limited_hessian( s, z, sigma, y );
     }
     if ( s.last && same( s.last, z ) )
     {
@@ -998,7 +1209,9 @@ inline void read_objective(
     {
         return std::unexpected{ error( "the skipping threshold must be at least 0 and the steps positive" ) };
     }
-    if ( options.update == QuasiNewtonUpdate::DampedBfgs && options.start == QuasiNewtonStart::Differences )
+    const bool bfgs =
+        options.update == QuasiNewtonUpdate::DampedBfgs || options.update == QuasiNewtonUpdate::LimitedBfgs;
+    if ( bfgs && options.start == QuasiNewtonStart::Differences )
     {
         return std::unexpected{ error( "the start by differences is the symmetric rank-one update's only" ) };
     }
@@ -1046,6 +1259,11 @@ inline void read_objective(
     };
     p.hessian = [s]( const Eigen::VectorXd& z, double sigma, const Eigen::VectorXd& y )
     { return detail::quasi_newton_impl::hessian( *s, z, sigma, y ); };
+    if ( options.update == QuasiNewtonUpdate::LimitedBfgs )
+    {
+        p.low_rank = [s]( const Eigen::VectorXd& z, double sigma, const Eigen::VectorXd& y )
+        { return detail::quasi_newton_impl::low_rank_at( *s, z, sigma, y ); };
+    }
     return p;
 }
 

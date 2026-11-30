@@ -2,8 +2,8 @@
 
 LUNOPT, the Lightweight Unified Nonlinear OPTimiser, minimises a smooth objective subject to smooth equality
 constraints and bounds. This document is its algorithm, with the equations the code's comments cite by number: (1) to
-(28) here, (D1) to (D4) for the Hessian by differences, (Q1) to (Q4) for the quasi-Newton Hessian and (S1) to (S6) for
-the sensitivity. It describes LUNOPT 0.19.0.
+(28) here, (D1) to (D4) for the Hessian by differences, (Q1) to (Q5) for the quasi-Newton Hessian and (S1) to (S6) for
+the sensitivity. It describes LUNOPT 0.20.0.
 
 LUNOPT holds:
 
@@ -34,7 +34,8 @@ points accepted), the objective with its gradient, and the Lagrangian's Hessian 
 It may also give the objective's value alone (`objective_value`): the trial points then take that, and the gradient
 comes at the points accepted, for an objective whose gradient costs as much as the whole Jacobian (pygmo's problems
 evaluate the gradient of the objective and of every constraint in one call), so that a trial point the line search
-refuses costs no gradient.
+refuses costs no gradient. And it may give a low-rank part of the Hessian beside it (`low_rank`: W = hessian + u c uᵀ, u
+of a few columns), which the solver never forms: section 7's (Q5).
 
 **Inequalities.** The solvers know equations and bounds only: a nonlinear inequality, or a range, becomes an equation on
 a slack unknown whose bounds carry it (the second line of (1); `c( x ) ≤ 0` has `c_L = −∞`, `c_U = 0`). The Python layer
@@ -105,7 +106,8 @@ with `δ = max( δ_w, δ_t )`, the inertia correction (8) or the trust region's 
 ```
 
 by a sparse LDLᵀ factor without pivoting, with Σ diagonal (0 for the equality-constrained step; the bounds' terms in
-(9) and (10)). The factor is LUNOPT's own (`sparse_ldlt.hpp`), supernodal and multifrontal (Duff and Reid 1983; Liu
+(9) and (10)); where W has a low-rank part, the factor is the sparse part's and the solve and the inertia take the rest
+by (Q5). The factor is LUNOPT's own (`sparse_ldlt.hpp`), supernodal and multifrontal (Duff and Reid 1983; Liu
 1992): the approximate minimum degree ordering (Eigen's, as Eigen's `SimplicialLDLT` orders), the elimination tree and
 its postorder, the columns' counts by their row subtrees, the fundamental supernodes and their relaxed amalgamation
 (CHOLMOD's published rule: a supernode absorbs its last child where the merged block keeps few explicit zeros), then
@@ -530,6 +532,33 @@ an iteration at 600 unknowns, 18 s at 1000, 150 s at 2000), and it is refused be
 included); never started by differences. On a problem whose differenced Hessian needed shifts of 10^4 to 10^8 (a
 low-thrust transfer's adjoint controls, 254 unknowns), it needed none and took one gradient an iteration.
 
+**By limited-memory BFGS updates** (`QuasiNewtonUpdate::LimitedBfgs`, `memory` pairs, 6 by default): (Q4)'s updates
+from the last steps alone, B made anew at every point from a scaled identity, and kept in its compact form so that no
+dense matrix exists (Byrd, Nocedal and Schnabel 1994; Nocedal and Wright (7.24)):
+
+```
+(Q5) B = γ I − [ γ S  R ] M⁻¹ [ γ S  R ]ᵀ,   M = [ γ Sᵀ S   L  ]     S = [ s_i ], R = [ r_i ] (the damped changes),
+                                               [ Lᵀ      −D ],    L the strictly lower triangle of Sᵀ R, D its diagonal,
+     γ = ‖ y ‖ / ‖ s ‖ of the newest pair of positive curvature
+```
+
+each pair's r_i damped by (Q4) against the B of the pairs before it, so that every `s_iᵀ r_i > 0` and M is nonsingular
+(their theorem 2.3). W is then the diagonal `γ diag( 1 / scale² )` as the sparse Hessian and `u c uᵀ` with `u = diag( 1
+/ scale ) [ γ S  R ]`, `c = −M⁻¹` as the problem's low-rank part. The solver factors (7) with the diagonal alone, K₀,
+and takes the rest by the Sherman–Morrison–Woodbury formula: c as `u′ diag( ℓ ) u′ᵀ` by its eigenvalues (those below
+10⁻¹⁴ of the largest dropped), then after each factor `Z = K₀⁻¹ [ u′; 0 ]`, `T = diag( 1 / ℓ ) + u′ᵀ Z₁` (r × r, r at
+most twice the memory), the solve `x = x₀ − Z T⁻¹ u′ᵀ x₀,₁` from `x₀ = K₀⁻¹ b`, and the inertia by Haynsworth's
+formula on the bordered matrix `[ K₀, U; Uᵀ, −diag( 1 / ℓ ) ]`: `In( K ) = In( K₀ ) + In( −T ) − In( −diag( 1 / ℓ ) )`,
+so that the inertia correction (8) works as for any W. Each factor costs r more solves.
+
+γ is the geometric mean of IPOPT's `sᵀ y / sᵀ s` and Nocedal and Wright's `yᵀ y / sᵀ y`. On a single and a multiple
+shooting problem the first took 11 iterations each and the second 23 and 430; on a low-thrust transfer's adjoint
+controls (254 unknowns) the first 216 and the second 87; the mean 13, 31 and 89; on CUTEst's 115 small problems the mean
+solved 106, the others 105 and 99, and where all three solve (90) in a quarter of their iterations. With 6 pairs the
+transfer took 85 iterations, where the full matrix (Q4) took 447: a dense BFGS keeps curvature the multipliers have
+since changed. More pairs help the multiple shooting problem (31 iterations at 6, 23 at 10, 20 at 20) and not the
+transfer (95 at 20).
+
 ## 8. An optimum's parametric sensitivity
 
 `sensitivity.hpp`, after Fiacco (1983) and Büskens and Maurer (2001). At a converged answer z* with multipliers λ and ν
@@ -606,6 +635,8 @@ start. A restoration's iterations are marked.
   Engineering, Springer Optimization and Its Applications 73 (2013).
 - Chen, Davis, Hager, Rajamanickam, "Algorithm 887: CHOLMOD, supernodal sparse Cholesky factorization and
   update/downdate", ACM Transactions on Mathematical Software 35 (2008).
+- Byrd, Nocedal, Schnabel, "Representations of quasi-Newton matrices and their use in limited memory methods",
+  Mathematical Programming 63 (1994).
 - Curtis, Powell, Reid, "On the estimation of sparse Jacobian matrices", Journal of the Institute of Mathematics and
   its Applications 13 (1974).
 - Duff, Reid, "The multifrontal solution of indefinite sparse symmetric linear equations", ACM Transactions on

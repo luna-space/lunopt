@@ -73,9 +73,8 @@ class WithoutDerivatives:
         return 1
 
 
-class WithoutHessians:
-    """pygmo's luksan_vlcek1 with its gradient and its Hessians' true pattern, not its Hessians (pygmo declares them
-    dense: the objective's is tridiagonal, a constraint's a block on its three unknowns)."""
+class GradientAlone:
+    """pygmo's luksan_vlcek1 with its gradient alone: neither its Hessians nor their pattern."""
 
     def __init__(self, n):
         self.inner = pg.problem(pg.luksan_vlcek1(n))
@@ -89,6 +88,20 @@ class WithoutHessians:
     def gradient_sparsity(self):
         return self.inner.gradient_sparsity()
 
+    def get_bounds(self):
+        return self.inner.get_bounds()
+
+    def get_nec(self):
+        return self.inner.get_nec()
+
+    def get_nic(self):
+        return self.inner.get_nic()
+
+
+class WithoutHessians(GradientAlone):
+    """pygmo's luksan_vlcek1 with its gradient and its Hessians' true pattern, not its Hessians (pygmo declares them
+    dense: the objective's is tridiagonal, a constraint's a block on its three unknowns)."""
+
     def hessians_sparsity(self):
         n = self.inner.get_nx()
         j = np.arange(n)
@@ -99,15 +112,6 @@ class WithoutHessians:
             columns = g[g[:, 0] == row, 1]
             out.append(np.array([(a, b) for a in columns for b in columns if a >= b]))
         return out
-
-    def get_bounds(self):
-        return self.inner.get_bounds()
-
-    def get_nec(self):
-        return self.inner.get_nec()
-
-    def get_nic(self):
-        return self.inner.get_nic()
 
 
 class DifferencesTest(unittest.TestCase):
@@ -123,6 +127,20 @@ class DifferencesTest(unittest.TestCase):
         self.assertTrue(problem.feasibility_f(pop.champion_f))
         self.assertLess(pop.champion_f[0], 1e-8)
         self.assertLess(pop.problem.get_gevals(), 300)
+
+    def test_luksan_vlcek1_by_auto(self):
+        # A gradient alone: "auto" takes the limited-memory BFGS, a gradient an iteration (with the Hessians' pattern,
+        # the differences: the test above).
+        problem = pg.problem(GradientAlone(50))
+        problem.c_tol = [1e-8] * problem.get_nc()
+        algorithm = pg.algorithm(lunopt.sqp())
+        pop = algorithm.evolve(pg.population(problem, 1, seed=1))
+        result = algorithm.extract(lunopt.sqp).get_last_result()
+        self.assertEqual((result.method, result.quasi_newton_update), ("quasi-newton", "lbfgs"))
+        self.assertTrue(problem.feasibility_f(pop.champion_f))
+        self.assertLess(pop.champion_f[0], 1e-8)
+        self.assertLessEqual(pop.problem.get_gevals(), result.iterations + 3)
+        print(f"luksan_vlcek1 (50) by auto: {result.iterations} iterations, {pop.problem.get_gevals()} gradients")
 
     def test_hs71_from_its_gradient_pattern(self):
         problem = pg.problem(pg.hock_schittkowski_71())

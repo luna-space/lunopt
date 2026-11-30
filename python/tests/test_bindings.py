@@ -93,9 +93,19 @@ class ReadmeTest(unittest.TestCase):
         self.assertEqual(r.method, "bfgs")
         self.check(r)
 
+    def test_auto_without_a_hessian(self):
+        # The limited-memory BFGS: one gradient an iteration; an update named is kept.
+        r = lunopt.minimise(readme(lambda x: [[x[1], x[0]]], None), [2.0, 0.3])
+        self.assertEqual((r.method, r.quasi_newton_update), ("quasi-newton", "lbfgs"))
+        self.check(r)
+        r = lunopt.minimise(readme(lambda x: [[x[1], x[0]]], None), [2.0, 0.3], quasi_newton_update="sr1")
+        self.assertEqual((r.method, r.quasi_newton_update), ("quasi-newton", "sr1"))
+        r = lunopt.minimise(readme(lambda x: [[x[1], x[0]]], None), [2.0, 0.3], method="quasi-newton")
+        self.assertEqual(r.quasi_newton_update, "sr1")
+
     def test_differences_without_a_hessian(self):
         exact = lunopt.minimise(readme(lambda x: [[x[1], x[0]]], lambda x, s, y: [[2 * s, 0.0], [y[0], 2 * s]]), [2.0, 0.3])
-        r = lunopt.minimise(readme(lambda x: [[x[1], x[0]]], None), [2.0, 0.3])
+        r = lunopt.minimise(readme(lambda x: [[x[1], x[0]]], None), [2.0, 0.3], method="differences")
         self.assertEqual(r.method, "differences")
         self.check(r)
         self.assertEqual(r.hessian_groups, 2)  # x0 and x1 curve together: one each
@@ -231,6 +241,25 @@ class QuasiNewtonTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             lunopt.algorithm.sqp(quasi_newton_update="dfp")
 
+    def test_hs71_by_limited_memory_bfgs(self):
+        # The limited-memory BFGS (its compact form beside a diagonal: no dense matrix), from zero only; its memory.
+        problem = dataclasses.replace(hs71(), hessian=None)
+        for memory in (1, 6):
+            r = lunopt.minimise(
+                problem, [1.0, 5.0, 5.0, 1.0], method="quasi-newton", quasi_newton_update="lbfgs",
+                quasi_newton_memory=memory,
+            )
+            self.assertTrue(r.converged, r.stop)
+            self.assertAlmostEqual(r.f, 17.0140173, delta=1e-6)
+            self.assertGreater(r.updates, 0)
+        with self.assertRaises(ValueError):
+            lunopt.minimise(
+                problem, [1.0, 5.0, 5.0, 1.0], method="quasi-newton", quasi_newton_update="lbfgs",
+                quasi_newton_start="differences",
+            )
+        algorithm = lunopt.algorithm.sqp(quasi_newton_update="lbfgs", quasi_newton_memory=10)
+        self.assertIn("quasi-Newton update: lbfgs", algorithm.get_extra_info())
+
 
 class DifferencesTest(unittest.TestCase):
     def test_hs71_on_each_pattern(self):
@@ -238,7 +267,7 @@ class DifferencesTest(unittest.TestCase):
         exact = lunopt.minimise(hs71(), [1.0, 5.0, 5.0, 1.0])
         for pattern in (None, np.ones((4, 4))):
             problem = dataclasses.replace(hs71(), hessian=None, hessian_pattern=pattern)
-            r = lunopt.minimise(problem, [1.0, 5.0, 5.0, 1.0])
+            r = lunopt.minimise(problem, [1.0, 5.0, 5.0, 1.0], method="differences")
             self.assertTrue(r.converged, r.stop)
             self.assertEqual(r.method, "differences")
             self.assertAlmostEqual(r.f, 17.0140173, delta=1e-6)
@@ -320,7 +349,9 @@ class CheckedPatternTest(unittest.TestCase):
             return g
 
         start = np.full(n, -1.2)
-        r = lunopt.minimise(lunopt.Problem(objective=objective, gradient=gradient), start, max_iterations=500)
+        r = lunopt.minimise(
+            lunopt.Problem(objective=objective, gradient=gradient), start, max_iterations=500, method="differences"
+        )
         self.assertTrue(r.widened)
         self.assertTrue(r.converged, r.stop)
         np.testing.assert_allclose(r.x, np.ones(n), atol=1e-6)
@@ -355,7 +386,7 @@ class CheckedPatternTest(unittest.TestCase):
             constraints=constraints,
             jacobian=jacobian,
         )
-        r = lunopt.minimise(p, np.full(2 * n + 1, 0.3))
+        r = lunopt.minimise(p, np.full(2 * n + 1, 0.3), method="differences")
         self.assertFalse(r.widened)
         self.assertTrue(r.converged, r.stop)
         self.assertEqual(r.hessian_groups, 4)

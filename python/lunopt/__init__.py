@@ -66,7 +66,7 @@ __all__ = [
 
 METHODS = ("auto", "exact", "differences", "quasi-newton", "bfgs")
 STARTS = ("zero", "differences")
-UPDATES = ("sr1", "bfgs")
+UPDATES = ("sr1", "bfgs", "lbfgs")
 
 
 class PointRefused(Exception):
@@ -122,7 +122,8 @@ class Result:
     (the Lagrangian f + y^T c); whether it converged (the solver's test) and met the constraints; why it stopped
     ("converged", "iterations", "stalled", "infeasible", "feasible": the fallback's last feasible point, not
     converged, or "time": max_seconds reached, at the best feasible point met where one was); its iterations (with the feasibility restoration's and the fallback's), the evaluations of the values,
-    its last stationarity (relative), its log (the sparse SQP's), its counters; the method used and the solver's own
+    its last stationarity (relative), its log (the sparse SQP's), its counters; the method used (and the quasi-Newton's update
+    where it is "quasi-newton") and the solver's own
     result (in its unknowns: x and the slacks); with differences, their groups at the start (a gradient and a Jacobian
     each a Hessian) and whether the first Hessian's check widened the derived pattern; with quasi-Newton updates, the
     functions' updates made and skipped."""
@@ -141,6 +142,7 @@ class Result:
     counters: Counters
     method: str
     solver: Any
+    quasi_newton_update: str = ""
     hessian_groups: int = 0
     widened: bool = False
     updates: int = 0
@@ -361,7 +363,8 @@ def minimise(
     factor: str = "auto",
     central: bool = True,
     quasi_newton_start: str = "zero",
-    quasi_newton_update: str = "sr1",
+    quasi_newton_update: str | None = None,
+    quasi_newton_memory: int = 6,
     progress: bool | Callable[[Iteration], None] | None = None,
 ) -> Result:
     """Solves the problem from x0.
@@ -370,8 +373,10 @@ def minimise(
         differences of the gradient, a gradient and a Jacobian a group of unknowns: `hessian_pattern`), "quasi-newton"
         (the sparse SQP on a Hessian kept by symmetric rank-one updates of each function's own, from its gradient's
         changes, or by damped BFGS updates of the whole Lagrangian's: `quasi_newton_update`; no evaluation beyond the
-        iterations' own, for functions whose evaluations are dear such as propagations), "bfgs" (the dense SQP with a damped BFGS matrix, for small problems) or "auto" (exact where the
-        problem has a Hessian, else differences).
+        iterations' own, for functions whose evaluations are dear such as propagations), "bfgs" (the dense SQP with a
+        damped BFGS matrix, for small problems) or "auto" (exact where the problem has a Hessian, differences where it
+        gives the Hessian's pattern alone, else the quasi-Newton Hessian by limited-memory BFGS updates: one gradient an
+        iteration).
     max_iterations, optimality (the relative stationarity of the convergence test), step_tolerance (a step this small
         in the unknowns' scales is no step), objective_scale (0: | f | at the start), scale_large_starts (the sparse
         SQP: an unknown of scale 1 whose start is at least this in size takes that size as its scale; inf: never),
@@ -383,11 +388,13 @@ def minimise(
         and solves on this many threads (0: the machine's; the answer is the same for any number). factor: the KKT
         system's factor, "supernodal" (LUNOPT's), "simplicial" (Eigen's) or "auto" (the former for systems of at least
         20 000 rows, the latter below). central: the differences central (two gradients a group, about
-        1e-11 of the entries; False: forward, one a group, about 1e-8). quasi_newton_update: the quasi-Newton's update,
-        "sr1" (each function's own curvature by symmetric rank-one updates; the solver corrects the inertia of the
-        whole) or "bfgs" (the whole Lagrangian's by damped BFGS updates, one dense matrix: positive definite, no inertia
-        shift, for problems of up to 1000 unknowns whose Hessian is so indefinite that the shifts make the steps short;
-        started at zero only). quasi_newton_start: the quasi-Newton's first
+        1e-11 of the entries; False: forward, one a group, about 1e-8). quasi_newton_update: the quasi-Newton's update
+        (none: "sr1" for the method "quasi-newton", "lbfgs" where "auto" takes the quasi-Newton Hessian), "sr1" (each function's own curvature by symmetric rank-one updates; the solver corrects the inertia of the
+        whole), "bfgs" (the whole Lagrangian's by damped BFGS updates, one dense matrix: positive definite, no inertia
+        shift, for problems of up to 1000 unknowns whose Hessian is so indefinite that the shifts make the steps short)
+        or "lbfgs" (the same updates from the last `quasi_newton_memory` steps alone, kept in a compact form beside a
+        diagonal: no dense matrix, any size; for problems whose gradient is dear and whose Hessian is not given; "bfgs"
+        and "lbfgs" started at zero only). quasi_newton_start: the quasi-Newton's first
         Hessian, "zero" or "differences" (every function's by one round of differences at x0, on `hessian_pattern`).
     progress: True prints the sparse SQP's log as it solves; a function is called with each `Iteration`.
 
@@ -396,14 +403,21 @@ def minimise(
     if method not in METHODS:
         raise ValueError(f"lunopt: the method is one of {METHODS}")
     if method == "auto":
-        method = "exact" if problem.hessian is not None else "differences"
+        if problem.hessian is not None:
+            method = "exact"
+        else:
+            method = "differences" if problem.hessian_pattern is not None else "quasi-newton"
+        if method == "quasi-newton" and quasi_newton_update is None:
+            quasi_newton_update = "lbfgs"
+    if quasi_newton_update is None:
+        quasi_newton_update = "sr1"
     if method == "exact" and problem.hessian is None:
         raise ValueError("lunopt: the method exact needs the problem's hessian")
     if quasi_newton_start not in STARTS:
         raise ValueError(f"lunopt: the quasi-Newton's start is one of {STARTS}")
     if quasi_newton_update not in UPDATES:
         raise ValueError(f"lunopt: the quasi-Newton's update is one of {UPDATES}")
-    if quasi_newton_update == "bfgs" and quasi_newton_start != "zero":
+    if quasi_newton_update in ("bfgs", "lbfgs") and quasi_newton_start != "zero":
         raise ValueError("lunopt: the quasi-Newton's BFGS update starts at zero only")
     form = _Form(problem, x0)
     options = _options(
@@ -440,6 +454,7 @@ def minimise(
             central=central,
             quasi_newton=quasi_newton,
             quasi_newton_update=quasi_newton_update,
+            quasi_newton_memory=quasi_newton_memory,
             objective_value=_refusing(form.objective_value),
             **differences,
         )
@@ -459,6 +474,7 @@ def minimise(
         history=list(raw.history),
         counters=raw.counters,
         method=method,
+        quasi_newton_update=quasi_newton_update if method == "quasi-newton" else "",
         solver=raw,
         hessian_groups=int(groups),
         widened=bool(widened),

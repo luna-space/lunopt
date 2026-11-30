@@ -548,6 +548,11 @@ using Factors = std::map< std::vector< bool >, std::unique_ptr< Factor > >;
     {
         return std::unexpected{ error( "the problem needs its objective, derivatives and Hessian" ) };
     }
+    if ( p.low_rank )
+    {
+        return std::unexpected{ error(
+            "the sensitivity needs the Hessian itself, not a quasi-Newton's low-rank form" ) };
+    }
     auto base = base_of( p, r );
     if ( !base )
     {

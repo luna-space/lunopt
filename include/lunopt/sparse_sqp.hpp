@@ -61,6 +61,8 @@
 #include <vector>
 
 #include <Eigen/Core>
+#include <Eigen/Eigenvalues>
+#include <Eigen/LU>
 #include <Eigen/OrderingMethods>
 #include <Eigen/SparseCholesky>
 #include <Eigen/SparseCore>
@@ -234,11 +236,22 @@ struct Point
 
 // (5) in the scaled unknowns for the scaled multipliers lambda: diag( scale ) W diag( scale ), W for sigma = 1 /
 // objective scale and y = r lambda; the lower triangle.
-[[nodiscard]] inline std::expected< SparseMatrix, Error > hessian_at(
+// The scaled Lagrangian's Hessian: its sparse lower triangle, and its low-rank part where the problem has one.
+// NOLINTBEGIN(readability-redundant-member-init): explicit {} so that designated initialisers may omit them
+struct Curvature
+{
+    SparseMatrix lower{};
+    LowRank low{};
+};
+// NOLINTEND(readability-redundant-member-init)
+
+[[nodiscard]] inline std::expected< Curvature, Error > hessian_at(
     const SparseProblem& p, const Scaling& scaling, const Point& at, const Eigen::VectorXd& lambda )
 {
     const Scales& s = scaling.s;
-    auto w = p.hessian( at.z.cwiseProduct( s.variable ), 1.0 / s.objective, lambda.cwiseProduct( scaling.row ) );
+    const Eigen::VectorXd x = at.z.cwiseProduct( s.variable );
+    const Eigen::VectorXd weights = lambda.cwiseProduct( scaling.row );
+    auto w = p.hessian( x, 1.0 / s.objective, weights );
     if ( !w )
     {
         return std::unexpected{ w.error() };
@@ -249,8 +262,28 @@ struct Point
             std::format( "a Hessian of {} x {} for {} unknowns", w->rows(), w->cols(), at.z.size() ) ) };
     }
     const SparseMatrix lower = w->triangularView< Eigen::Lower >();
-    SparseMatrix out = s.variable.asDiagonal() * lower * s.variable.asDiagonal();
-    out.makeCompressed();
+    Curvature out{ .lower = s.variable.asDiagonal() * lower * s.variable.asDiagonal() };
+    out.lower.makeCompressed();
+    if ( p.low_rank )
+    {
+        auto low = p.low_rank( x, 1.0 / s.objective, weights );
+        if ( !low )
+        {
+            return std::unexpected{ low.error() };
+        }
+        if ( low->u.cols() > 0 && ( low->u.rows() != at.z.size() || low->c.rows() != low->u.cols() ||
+                                    low->c.cols() != low->u.cols() || !low->u.allFinite() || !low->c.allFinite() ) )
+        {
+            return std::unexpected{ error(
+                std::format(
+                    "a low-rank part u of {} x {} and c of {} x {} for {} unknowns, or not finite", low->u.rows(),
+                    low->u.cols(), low->c.rows(), low->c.cols(), at.z.size() ) ) };
+        }
+        if ( low->u.cols() > 0 )
+        {
+            out.low = LowRank{ .u = s.variable.asDiagonal() * low->u, .c = low->c };
+        }
+    }
     return out;
 }
 
@@ -431,8 +464,9 @@ public:
     }
 
     // counters: where the factors are counted and timed (none: not); multipliers: the size of the multipliers expected
-    // (delta_c_for; 0: 1e-8).
-    Kkt( const SparseMatrix& w, const SparseMatrix& j, SqpCounters* counters = nullptr, double multipliers = 0.0 )
+    // (delta_c_for; 0: 1e-8); low: W's low-rank part u c u^T beside w (none: no such part).
+    Kkt( const SparseMatrix& w, const SparseMatrix& j, SqpCounters* counters = nullptr, double multipliers = 0.0,
+         const LowRank* low = nullptr )
         : w_{ &w }
         , j_{ &j }
         , n_{ w.rows() }
@@ -440,6 +474,10 @@ public:
         , counters_{ counters }
         , delta_c_{ delta_c_for( multipliers ) }
     {
+        if ( low != nullptr && low->u.cols() > 0 )
+        {
+            reduce( *low );
+        }
         rows_ = Eigen::VectorXd::Ones( m_ );
         Eigen::VectorXd largest = Eigen::VectorXd::Zero( m_ );
         for ( Eigen::Index k = 0; k < j.outerSize(); ++k )
@@ -500,11 +538,12 @@ public:
         return x;
     }
 
-    // ( W + delta_w I ) p, the QP's matrix without Sigma.
+    // ( W + delta_w I ) p, the QP's matrix without Sigma (W's low-rank part u' diag( l ) u'^T too).
     [[nodiscard]] Eigen::VectorXd curvature( const Eigen::VectorXd& p, double delta_w ) const
     {
         Eigen::VectorXd out = w_->selfadjointView< Eigen::Lower >() * p;
         out += delta_w * p;
+        add_low_rank( out, p );
         return out;
     }
 
@@ -621,7 +660,68 @@ private:
         }
     }
 
-    [[nodiscard]] Eigen::VectorXd base_solve( const Eigen::VectorXd& rhs ) const
+    // W's low-rank part u c u^T as u' diag( l ) u'^T, l the nonzero eigenvalues of c (those within 1e-14 of the largest
+    // dropped) and u' = u q their eigenvectors' combinations: a diagonal for the formulas below.
+    void reduce( const LowRank& low )
+    {
+        const Eigen::MatrixXd c = 0.5 * ( low.c + low.c.transpose() );
+        const Eigen::SelfAdjointEigenSolver< Eigen::MatrixXd > eigen( c );
+        const Eigen::VectorXd& l = eigen.eigenvalues();
+        const double largest = l.cwiseAbs().maxCoeff();
+        std::vector< Eigen::Index > kept;
+        for ( Eigen::Index i = 0; i < l.size(); ++i )
+        {
+            if ( std::abs( l[i] ) > 1e-14 * largest )
+            {
+                kept.push_back( i );
+            }
+        }
+        low_u_.resize( n_, static_cast< Eigen::Index >( kept.size() ) );
+        low_l_.resize( static_cast< Eigen::Index >( kept.size() ) );
+        for ( std::size_t k = 0; k < kept.size(); ++k )
+        {
+            const auto at = static_cast< Eigen::Index >( k );
+            low_u_.col( at ) = low.u * eigen.eigenvectors().col( kept[k] );
+            low_l_[at] = l[kept[k]];
+        }
+    }
+
+    // After a factor of the sparse part K0: Z = K0^-1 [ u'; 0 ] and the capacitance T = diag( 1 / l ) + u'^T Z_1 (its
+    // first block), for the Sherman-Morrison-Woodbury solve
+    //
+    //   ( K0 + [ u'; 0 ] diag( l ) [ u'; 0 ]^T )^-1 r = x0 - Z T^-1 ( u'^T x0_1 ),   x0 = K0^-1 r,
+    //
+    // and the inertia by Haynsworth's formula on the bordered matrix [ K0, U; U^T, -diag( 1 / l ) ]:
+    // In( K ) = In( K0 ) + In( -T ) - In( -diag( 1 / l ) ). False where T is singular.
+    [[nodiscard]] bool capacitance()
+    {
+        const Eigen::Index q = low_u_.cols();
+        Eigen::MatrixXd border = Eigen::MatrixXd::Zero( n_ + m_, q );
+        border.topRows( n_ ) = low_u_;
+        low_z_.resize( n_ + m_, q );
+        for ( Eigen::Index k = 0; k < q; ++k )
+        {
+            low_z_.col( k ) = sparse_solve( border.col( k ) );
+        }
+        Eigen::MatrixXd t = low_u_.transpose() * low_z_.topRows( n_ );
+        t = 0.5 * ( t + t.transpose() ).eval();
+        t.diagonal() += low_l_.cwiseInverse();
+        if ( !t.allFinite() )
+        {
+            return false;
+        }
+        low_t_.compute( t );
+        const Eigen::SelfAdjointEigenSolver< Eigen::MatrixXd > eigen( t, Eigen::EigenvaluesOnly );
+        const Eigen::VectorXd& e = eigen.eigenvalues();
+        // -T's signs are T's reversed; -diag( 1 / l )'s are l's reversed.
+        low_positive_ = static_cast< Eigen::Index >( ( e.array() < 0.0 ).count() ) -
+                        static_cast< Eigen::Index >( ( low_l_.array() < 0.0 ).count() );
+        low_negative_ = static_cast< Eigen::Index >( ( e.array() > 0.0 ).count() ) -
+                        static_cast< Eigen::Index >( ( low_l_.array() > 0.0 ).count() );
+        return ( e.array() != 0.0 ).all() && low_t_.isInvertible();
+    }
+
+    [[nodiscard]] Eigen::VectorXd sparse_solve( const Eigen::VectorXd& rhs ) const
     {
         if ( supernodal_ )
         {
@@ -630,9 +730,23 @@ private:
         return ldlt_.solve( rhs );
     }
 
-    // Whether the factor exists, and its inertia ( n, m, 0 ).
+    [[nodiscard]] Eigen::VectorXd base_solve( const Eigen::VectorXd& rhs ) const
+    {
+        Eigen::VectorXd x = sparse_solve( rhs );
+        if ( low_u_.cols() > 0 )
+        {
+            const Eigen::VectorXd v = low_u_.transpose() * x.head( n_ );
+            x -= low_z_ * low_t_.solve( v );
+        }
+        return x;
+    }
+
+    // Whether the factor exists, and its inertia ( n, m, 0 ): the sparse part's, with the low-rank part's by
+    // capacitance() where W has one.
     [[nodiscard]] bool inertia()
     {
+        Eigen::Index positive = 0;
+        Eigen::Index negative = 0;
         if ( supernodal_ )
         {
             factored_ = supernodal_->factored();
@@ -641,16 +755,30 @@ private:
                 return false;
             }
             const Inertia signs = supernodal_->inertia();
-            return signs.positive == n_ && signs.negative == m_;
+            positive = signs.positive;
+            negative = signs.negative;
         }
-        factored_ = ldlt_.info() == Eigen::Success && ldlt_.vectorD().allFinite();
-        if ( !factored_ )
+        else
         {
-            return false;
+            factored_ = ldlt_.info() == Eigen::Success && ldlt_.vectorD().allFinite();
+            if ( !factored_ )
+            {
+                return false;
+            }
+            const Eigen::VectorXd& d = ldlt_.vectorD();
+            positive = static_cast< Eigen::Index >( ( d.array() > 0.0 ).count() );
+            negative = static_cast< Eigen::Index >( ( d.array() < 0.0 ).count() );
         }
-        const Eigen::VectorXd& d = ldlt_.vectorD();
-        const auto positive = static_cast< Eigen::Index >( ( d.array() > 0.0 ).count() );
-        const auto negative = static_cast< Eigen::Index >( ( d.array() < 0.0 ).count() );
+        if ( low_u_.cols() > 0 )
+        {
+            factored_ = capacitance();
+            if ( !factored_ )
+            {
+                return false;
+            }
+            positive += low_positive_;
+            negative += low_negative_;
+        }
         return positive == n_ && negative == m_;
     }
 
@@ -735,7 +863,17 @@ private:
             }
         }
         out.head( n_ ) += ( sigma_.array() + delta_w_ ).matrix().cwiseProduct( x.head( n_ ) );
+        add_low_rank( out.head( n_ ), x.head( n_ ) );
         return out;
+    }
+
+    // out += u' diag( l ) u'^T x, W's low-rank part (nothing where it has none).
+    void add_low_rank( Eigen::Ref< Eigen::VectorXd > out, const Eigen::Ref< const Eigen::VectorXd >& x ) const
+    {
+        if ( low_u_.cols() > 0 )
+        {
+            out += low_u_ * low_l_.cwiseProduct( low_u_.transpose() * x ).eval();
+        }
     }
 
     const SparseMatrix* w_;
@@ -752,6 +890,13 @@ private:
     bool assembled_{ false };
     std::vector< Eigen::Index > diagonal_;
     Eigen::VectorXd w_diagonal_;
+    // W's low-rank part (reduce) and, at each factor, the Sherman-Morrison-Woodbury solve's (capacitance).
+    Eigen::MatrixXd low_u_;
+    Eigen::VectorXd low_l_;
+    Eigen::MatrixXd low_z_;
+    Eigen::FullPivLU< Eigen::MatrixXd > low_t_;
+    Eigen::Index low_positive_{ 0 };
+    Eigen::Index low_negative_{ 0 };
     // The KKT matrix and its factor with 64-bit indices: Eigen's minimum degree ordering sums a column's row indices
     // for its hash in the matrix's index type, which overflows a 32-bit int at a column of a few thousand entries in a
     // system of some 10^5 rows (undefined behaviour, and a crash at 6 10^5 rows); where the 32-bit sum does not
@@ -804,14 +949,14 @@ private:
 // multipliers of the size `multipliers` (Kkt::delta_c_for); where that finds no factor of the right inertia, 1e-8 again
 // (a Jacobian short of rank needs it: CUTEst's LUKVLI14 at 1e-10). The inertia correction used, or an error.
 [[nodiscard]] inline std::expected< double, Error > factor_system(
-    std::optional< Kkt >& system, const SparseMatrix& w, const SparseMatrix& j, SqpCounters* counters,
-    double multipliers, double& last )
+    std::optional< Kkt >& system, const Curvature& w, const SparseMatrix& j, SqpCounters* counters, double multipliers,
+    double& last )
 {
-    system.emplace( w, j, counters, multipliers );
+    system.emplace( w.lower, j, counters, multipliers, &w.low );
     auto inertia = regularise( *system, last );
     if ( !inertia && Kkt::delta_c_for( multipliers ) < Kkt::delta_s )
     {
-        system.emplace( w, j, counters, 0.0 );
+        system.emplace( w.lower, j, counters, 0.0, &w.low );
         inertia = regularise( *system, last );
     }
     return inertia;
@@ -1896,7 +2041,7 @@ constexpr double complementarity_floor = 1e-9;
 // replan's iterations at a third of their time).
 [[nodiscard]] inline std::expected< bool, Error > advance(
     const SparseProblem& p, const Scaling& scaling, const SqpOptions& options, Outcome& outcome, Progress& progress,
-    SparseMatrix& w, SqpResult& out )
+    Curvature& w, SqpResult& out )
 {
     if ( !outcome.accepted )
     {
@@ -2229,7 +2374,7 @@ inline void add_counters( SqpCounters& to, const SqpCounters& from )
 // True: they go on from `at`; false: they stop, the reason in `out`.
 // NOLINTNEXTLINE(misc-no-recursion): one level deep, the restoration's own solve does not restore
 [[nodiscard]] inline std::expected< bool, Error > after_stall(
-    const Context& context, bool restorable, Point& at, SparseMatrix& w, Progress& progress, SqpResult& out )
+    const Context& context, bool restorable, Point& at, Curvature& w, Progress& progress, SqpResult& out )
 {
     const SparseProblem& p = context.problem;
     const Scaling& scaling = context.scaling;
@@ -2321,7 +2466,7 @@ struct Start
 {
     Scaling scaling;
     Point at;
-    SparseMatrix w;
+    Curvature w;
 };
 
 [[nodiscard]] inline std::expected< Start, Error > start(
@@ -2905,7 +3050,7 @@ inline std::expected< SqpResult, Error > solve(
     const impl::Scaling& scaling = started->scaling;
     const impl::Scales& s = scaling.s;
     impl::Point& at = started->at;
-    auto w = std::expected< SparseMatrix, Error >{ std::move( started->w ) };
+    auto w = std::expected< Curvature, Error >{ std::move( started->w ) };
     impl::Progress progress{ .beta = std::max( at.grad.cwiseAbs().maxCoeff(), 1e-4 ) };
     progress.proximal = options.warm ? 0.0 : progress.beta;
     progress.keep = options.warm;

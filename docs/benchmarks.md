@@ -133,10 +133,11 @@ HS99EXP out of iterations and SAWPATH stalled.
 **The Hessian's methods on T1c** (the score of 44): CUTEst's exact Hessian 34.2 (0.12.0); by central differences on the
 pattern derived from the first derivatives (D3), checked by (D4), 30.4; by quasi-Newton updates (Q1) to (Q3) with the
 large objectives by differences, 31.1; by damped BFGS updates of the whole Lagrangian (Q4), 6.0 (it solves the problems
-of up to 270 unknowns; the others, of 1000 to 6000, are beyond a dense matrix, 18 s an iteration at 1000). On these
-problems the evaluations are cheap and the exact Hessian or the differences are the methods; the quasi-Newton Hessian is
-for problems whose evaluations are dear (shooting), where it takes several times fewer evaluations than the differences,
-and the damped BFGS for those of hundreds of unknowns whose Hessian is too indefinite for the inertia correction.
+of up to 270 unknowns; the others, of 1000 to 6000, are beyond a dense matrix, 18 s an iteration at 1000). Their
+limited-memory form (Q5), at every size, 30.0 (none of the MPC QPs, whose Hessian is constant). On these problems the
+evaluations are cheap and the exact Hessian or the differences are the methods; the quasi-Newton Hessian is for problems
+whose evaluations are dear (shooting), where it takes several times fewer evaluations than the differences, and the
+damped BFGS for those of hundreds of unknowns whose Hessian is too indefinite for the inertia correction.
 
 ## The history
 
@@ -159,6 +160,7 @@ and the damped BFGS for those of hundreds of unknowns whose Hessian is too indef
 | 0.17.0 | 113 | 664 | 37.7 | the feasibility search from the start pushed off its bounds (19); the KKT factor's 64-bit indices |
 | 0.18.0 | 113 | 665 | 37.7 | the KKT system's supernodal factor on threads (7), for systems of at least 20 000 rows |
 | 0.19.0 | 113 | 665 | 37.7 | the damped BFGS update (Q4) and the objective's value alone at trial points, beside the solver |
+| 0.20.0 | 113 | 665 | 37.7 | the limited-memory BFGS (Q5) and Hessians with a low-rank part, beside the solver |
 
 IPOPT 3.13.3 throughout: T0 113, T1 678, T1c 43.0.
 

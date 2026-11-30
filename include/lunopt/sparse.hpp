@@ -48,6 +48,19 @@ using SparseHessian = std::function< std::expected< SparseMatrix, Error >(
 // f( z ) alone, for a problem whose objective costs less without its gradient (a gradient that comes with the
 // constraints' whole Jacobian, as pygmo's): the trial points take it, and an accepted point its gradient as well.
 using SparseObjectiveValue = std::function< std::expected< double, Error >( const Eigen::VectorXd& z ) >;
+// A low-rank part of the Lagrangian's Hessian, W = hessian + u c u^T (u: n x r, c: r x r symmetric; r = 0: none), for a
+// Hessian that is a sparse matrix and a few dense directions (a limited-memory quasi-Newton's compact form): the solver
+// never forms u c u^T, it solves the KKT system (7) by the Sherman-Morrison-Woodbury formula on the sparse part's
+// factor. NOLINTBEGIN(readability-redundant-member-init): explicit {} so that designated initialisers may omit them
+struct LowRank
+{
+    Eigen::MatrixXd u{};
+    Eigen::MatrixXd c{};
+};
+// NOLINTEND(readability-redundant-member-init)
+// At z for the weights sigma and y, called right after `hessian` at the same arguments.
+using SparseLowRank = std::function< std::expected< LowRank, Error >(
+    const Eigen::VectorXd& z, double sigma, const Eigen::VectorXd& y ) >;
 
 // NOLINTBEGIN(readability-redundant-member-init): explicit {} so that designated initialisers may omit them
 struct SparseProblem
@@ -59,6 +72,7 @@ struct SparseProblem
     SparseDerivatives derivatives{};
     SparseHessian hessian{};
     SparseObjectiveValue objective_value{}; // optional: else the trial points take `objective`, the gradient too
+    SparseLowRank low_rank{};               // optional: W's low-rank part beside `hessian`
 
     [[nodiscard]] std::size_t unknowns() const noexcept { return variables.size(); }
     [[nodiscard]] std::size_t equations() const noexcept { return constraints.size(); }

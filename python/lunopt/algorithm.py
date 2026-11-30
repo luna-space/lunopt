@@ -60,17 +60,19 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
     """LUNOPT's SQP as a pygmo algorithm.
 
     sqp( max_iterations=200, optimality=1e-6, tolerance=1e-8, method="auto", selection="best", replacement="best",
-         central=True, quasi_newton_update="sr1" )
+         central=True, quasi_newton_update=None, quasi_newton_memory=6 )
 
     method: "exact" (the sparse SQP on the problem's Hessians), "differences" (the sparse SQP on the Hessian by
         differences of the gradient), "quasi-newton" (the sparse SQP on each component's Hessian kept by symmetric
         rank-one updates of its gradient's changes, from zero, or the whole Lagrangian's by damped BFGS updates:
         `quasi_newton_update`), "bfgs" (the dense SQP with a damped BFGS matrix) or "auto" (exact where the problem has
-        Hessians, else differences where it has a gradient, else bfgs). tolerance: the least tolerance of a constraint
+        Hessians, differences where it has a gradient and its Hessians' sparsity, the quasi-Newton by limited-memory BFGS
+        updates where it has a gradient alone, else bfgs). tolerance: the least tolerance of a constraint
         (pygmo's c_tol where larger). selection, replacement: the individual optimised and the one its result replaces
         ("best", "worst", "random" or an index), as pygmo's ipopt and nlopt. central: the differences central
-        (lunopt.minimise's). quasi_newton_update: the quasi-Newton's update, "sr1" or "bfgs" (positive definite, one
-        gradient an iteration, at most 1000 unknowns: lunopt.minimise's). set_verbosity( n ) prints every n-th iteration
+        (lunopt.minimise's). quasi_newton_update: the quasi-Newton's update (none: "lbfgs" under "auto", else "sr1"), "sr1", "bfgs" (positive definite, one
+        gradient an iteration, at most 1000 unknowns) or "lbfgs" (its limited-memory form, any size), and
+        quasi_newton_memory the latter's pairs: lunopt.minimise's. set_verbosity( n ) prints every n-th iteration
         of the sparse SQP; get_log() lists ( iteration, objective, infeasibility, stationarity, step, alpha ) of the
         last evolve.
     """
@@ -84,12 +86,13 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
         selection: str | int = "best",
         replacement: str | int = "best",
         central: bool = True,
-        quasi_newton_update: str = "sr1",
+        quasi_newton_update: str | None = None,
+        quasi_newton_memory: int = 6,
     ):
         if method not in METHODS:
             raise ValueError(f"lunopt.sqp: the method is one of {METHODS}")
-        if quasi_newton_update not in ("sr1", "bfgs"):
-            raise ValueError('lunopt.sqp: the quasi-Newton\'s update is "sr1" or "bfgs"')
+        if quasi_newton_update not in (None, "sr1", "bfgs", "lbfgs"):
+            raise ValueError('lunopt.sqp: the quasi-Newton\'s update is "sr1", "bfgs" or "lbfgs"')
         for name, policy in (("selection", selection), ("replacement", replacement)):
             if not (isinstance(policy, int) or policy in POLICIES):
                 raise ValueError(f"lunopt.sqp: the {name} is one of {POLICIES} or an index")
@@ -101,6 +104,7 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
         self.replacement = replacement
         self.central = central
         self.quasi_newton_update = quasi_newton_update
+        self.quasi_newton_memory = int(quasi_newton_memory)
         self.verbosity = 0
         self._seed = None
         self._log = []
@@ -119,7 +123,8 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
         return (
             f"\tmethod: {self.method}\n\tmax iterations: {self.max_iterations}\n\toptimality: {self.optimality}\n"
             f"\tconstraint tolerance at least: {self.tolerance}\n\tselection: {self.selection}\n"
-            f"\treplacement: {self.replacement}\n\tquasi-Newton update: {self.quasi_newton_update}\n"
+            f"\treplacement: {self.replacement}\n\tquasi-Newton update: {self._update() or 'sr1'}"
+            f"{f' ({self.quasi_newton_memory} pairs)' if self._update() == 'lbfgs' else ''}\n"
             f"\tverbosity: {self.verbosity}"
         )
 
@@ -167,7 +172,16 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
             return self.method
         if prob.has_hessians():
             return "exact"
-        return "differences" if prob.has_gradient() else "bfgs"
+        if not prob.has_gradient():
+            return "bfgs"
+        return "differences" if prob.has_hessians_sparsity() else "quasi-newton"
+
+    def _update(self) -> str | None:
+        """The quasi-Newton's update: the one given, else under "auto" the limited-memory BFGS (else lunopt.minimise's
+        choice for "quasi-newton")."""
+        if self.quasi_newton_update is None and self.method == "auto":
+            return "lbfgs"
+        return self.quasi_newton_update
 
     def _options(self, method: str) -> dict:
         progress = None
@@ -183,7 +197,8 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
         return {
             "method": method,
             "central": self.central,
-            "quasi_newton_update": self.quasi_newton_update,
+            "quasi_newton_update": self._update(),
+            "quasi_newton_memory": self.quasi_newton_memory,
             "max_iterations": self.max_iterations,
             "optimality": self.optimality,
             "progress": progress,

@@ -5,6 +5,34 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
+## 0.20.0 (2026-11-30)
+
+The limited-memory BFGS, now Python's default for problems with a gradient and no Hessian, and Hessians with a
+low-rank part. The C++ solves unchanged.
+
+- **Python's `method="auto"`** (`lunopt.minimise`, the pygmo algorithm): the exact Hessian where the problem gives one,
+  the Hessian by differences where it gives the Hessian's pattern alone (`hessian_pattern`; pygmo's
+  `hessians_sparsity`), else the limited-memory BFGS below (until now the differences, a gradient and a Jacobian a
+  group of unknowns at every iteration). `quasi_newton_update` is `None` by default: `"lbfgs"` where `"auto"` takes the
+  quasi-Newton Hessian, `"sr1"` for `method="quasi-newton"` as before; the result's `quasi_newton_update` says which.
+
+- **The limited-memory BFGS** (Q5) (`QuasiNewtonUpdate::LimitedBfgs`, `QuasiNewtonOptions::memory`, 6 pairs by default;
+  Python's `minimise( method="quasi-newton", quasi_newton_update="lbfgs", quasi_newton_memory= )`, the pygmo algorithm's
+  options, the benchmarks' `--hessian updates-lbfgs`): (Q4)'s damped updates from the last steps alone, on the scaled
+  identity γ = ‖ y ‖ / ‖ s ‖, in Byrd, Nocedal and Schnabel's compact form: no dense matrix and no size limit, one
+  gradient an iteration. On the 150-day low-thrust transfer of 0.19.0, with the engine off in eclipses: 85 iterations,
+  90 gradients and 24 s against IPOPT's limited-memory BFGS's 181, 366 and 95 s, the same optimum (the Hessian by
+  differences had run for half an hour to an hour); without eclipses 85 iterations and 22 s, where the dense BFGS took 447
+  and 116 s and IPOPT 135 and 52 s. On a single and a multiple shooting problem 13 and 31 iterations (the dense BFGS 22
+  and 51; the rank-one updates 10 and 11). T1c with it at every size: 30.0 of 44 (the rank-one updates 31.1, the dense
+  BFGS 6.0, CUTEst's exact Hessian 37.7); of the control problems it solves READING7, which the exact Hessian does not,
+  and HVYCRASH, DTOC1NA, DTOC1NB, READING6 and SREADIN3, which the rank-one updates do not; of the MPC QPs, whose exact
+  Hessian is constant, none.
+- **A low-rank part of the Hessian** (section 1, (Q5)): a problem may give `SparseProblem::low_rank`, W = hessian + u c
+  uᵀ; the KKT system (7) is factored with the sparse part alone and solved by the Sherman–Morrison–Woodbury formula, its
+  inertia by Haynsworth's formula on the small capacitance matrix, so that the inertia correction (8) works as for any
+  W. The sensitivity refuses it (it needs the Hessian itself).
+
 ## 0.19.0 (2026-11-30)
 
 A positive definite quasi-Newton Hessian, and trial points that cost no gradient. The default solves unchanged: T0

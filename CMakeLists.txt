@@ -3,7 +3,7 @@
 # not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 cmake_minimum_required(VERSION 3.30)
 project(lunopt
-    VERSION 0.19.0
+    VERSION 0.20.0
     DESCRIPTION "LUNOPT, the Lightweight Unified Nonlinear OPTimiser"
     LANGUAGES CXX)
 

@@ -752,6 +752,77 @@ TEST_CASE(
 }
 
 TEST_CASE(
+    "The KKT system with a low-rank part: the Sherman-Morrison-Woodbury solve and Haynsworth's inertia (7)",
+    "[problem][sqp][sparse][low-rank]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    // W = a sparse part + u c u^T (n 6, m 2, rank 3, c of both signs and one zero eigenvalue): the solve against the
+    // dense KKT matrix's, and the inertia ( n, m ) found where the dense matrix has it and refused where it has not.
+    const Eigen::Index n = 6;
+    const Eigen::Index m = 2;
+    Eigen::SparseMatrix< double > w( n, n );
+    for ( Eigen::Index i = 0; i < n; ++i )
+    {
+        w.insert( i, i ) = 1.0 + 0.25 * static_cast< double >( i );
+    }
+    w.insert( 3, 1 ) = 0.4;
+    Eigen::SparseMatrix< double > j( m, n );
+    j.insert( 0, 0 ) = 1.0;
+    j.insert( 0, 2 ) = -2.0;
+    j.insert( 1, 3 ) = 0.5;
+    j.insert( 1, 5 ) = 1.5;
+    MatrixXd u( n, 3 );
+    u << 0.3, -1.0, 0.2, 1.1, 0.4, -0.7, -0.5, 0.9, 0.0, 0.8, 0.1, 0.6, 0.2, -0.3, 1.2, -0.9, 0.5, 0.4;
+    const auto dense = [&]( const MatrixXd& c, const VectorXd& sigma, double delta )
+    {
+        MatrixXd k = MatrixXd::Zero( n + m, n + m );
+        k.topLeftCorner( n, n ) =
+            MatrixXd( Eigen::SparseMatrix< double >( w.selfadjointView< Eigen::Lower >() ) ) + u * c * u.transpose();
+        k.topLeftCorner( n, n ).diagonal() += sigma + VectorXd::Constant( n, delta );
+        k.bottomLeftCorner( m, n ) = MatrixXd( j );
+        k.topRightCorner( n, m ) = MatrixXd( j ).transpose();
+        return k;
+    };
+    const auto inertia = []( const MatrixXd& k )
+    {
+        const VectorXd e = Eigen::SelfAdjointEigenSolver< MatrixXd >( k ).eigenvalues();
+        return std::pair{ ( e.array() > 0.0 ).count(), ( e.array() < 0.0 ).count() };
+    };
+    const VectorXd rhs{ { 1.0, -2.0, 0.5, 3.0, -1.0, 0.25, 0.7, -0.4 } };
+    const VectorXd sigma{ { 0.0, 0.5, 0.0, 0.0, 2.0, 0.0 } };
+    for ( const double scale : { 0.5, -0.3, -2.0 } )
+    {
+        INFO( "c's scale " << scale );
+        MatrixXd c{ { 1.0, 0.3, 0.0 }, { 0.3, -0.6, 0.2 }, { 0.0, 0.2, 0.8 } };
+        c *= scale;
+        const pr::LowRank low{ .u = u, .c = c };
+        impl::Kkt kkt{ w, j, nullptr, 0.0, &low };
+        const MatrixXd k = dense( c, sigma, 0.1 );
+        const bool right = kkt.factor( sigma, 0.1 );
+        const auto [positive, negative] = inertia( k );
+        std::println(
+            "low rank: c x {}: the dense matrix's inertia ( {}, {} ), the factor's verdict {}", scale, positive,
+            negative, right );
+        CHECK( right == ( positive == n && negative == m ) );
+        const VectorXd x = kkt.solve( rhs );
+        const VectorXd reference = k.fullPivLu().solve( rhs );
+        CHECK( ( x - reference ).cwiseAbs().maxCoeff() < 1e-10 * reference.cwiseAbs().maxCoeff() );
+        const VectorXd p = rhs.head( n );
+        CHECK(
+            ( kkt.curvature( p, 0.1 ) - ( k.topLeftCorner( n, n ) * p - sigma.cwiseProduct( p ) ) )
+                .cwiseAbs()
+                .maxCoeff() < 1e-12 );
+    }
+    // c singular (rank 2 of 3): its zero direction dropped.
+    MatrixXd c{ { 1.0, 1.0, 0.0 }, { 1.0, 1.0, 0.0 }, { 0.0, 0.0, 0.5 } };
+    const pr::LowRank low{ .u = u, .c = c };
+    impl::Kkt kkt{ w, j, nullptr, 0.0, &low };
+    REQUIRE( kkt.factor( sigma, 0.1 ) );
+    const VectorXd reference = dense( c, sigma, 0.1 ).fullPivLu().solve( rhs );
+    CHECK( ( kkt.solve( rhs ) - reference ).cwiseAbs().maxCoeff() < 1e-10 * reference.cwiseAbs().maxCoeff() );
+}
+
+TEST_CASE(
     "The fallback's best feasible point: the objective first, ties by stationarity (19)", "[problem][sqp][sparse]" )
 {
     namespace impl = pr::detail::sparse_sqp_impl;
@@ -1847,6 +1918,183 @@ TEST_CASE(
     CHECK( *w.least > -1e-12 );
     CHECK( r->converged );
     CHECK( std::abs( r->f - reference->f ) < 1e-8 );
+}
+
+TEST_CASE( "The limited-memory BFGS: the compact form (Q5)", "[problem][quasi-newton][bfgs]" )
+{
+    namespace qn = pr::detail::quasi_newton_impl;
+    // Pairs of positive curvature, undamped: gamma I + u c u^T is the dense BFGS of the same pairs from gamma I.
+    const std::vector< VectorXd > steps{ VectorXd{ { 0.3, -0.1, 0.4, 0.2 } }, VectorXd{ { -0.2, 0.5, 0.1, 0.0 } },
+                                         VectorXd{ { 0.1, 0.1, -0.3, 0.6 } } };
+    const MatrixXd a{ { 4.0, 1.0, 0.0, 0.5 }, { 1.0, 3.0, 0.2, 0.0 }, { 0.0, 0.2, 2.0, 0.3 }, { 0.5, 0.0, 0.3, 1.0 } };
+    std::vector< VectorXd > changes;
+    changes.reserve( steps.size() );
+    for ( const VectorXd& s : steps )
+    {
+        changes.emplace_back( a * s );
+    }
+    const double gamma = 1.7;
+    const auto low = qn::compact_form( steps, changes, gamma );
+    REQUIRE( low );
+    MatrixXd b = gamma * MatrixXd::Identity( 4, 4 );
+    for ( std::size_t i = 0; i < steps.size(); ++i )
+    {
+        REQUIRE( qn::update_bfgs( b, steps[i], changes[i] ) );
+    }
+    const MatrixXd compact = gamma * MatrixXd::Identity( 4, 4 ) + low->u * low->c * low->u.transpose();
+    CHECK( ( compact - b ).cwiseAbs().maxCoeff() < 1e-12 * b.cwiseAbs().maxCoeff() );
+    // The secant condition of the newest pair.
+    CHECK( ( compact * steps.back() - changes.back() ).cwiseAbs().maxCoeff() < 1e-12 );
+    // A step the others span: M stays nonsingular while every pair's curvature is positive (Byrd, Nocedal and Schnabel
+    // 1994, theorem 2.3), and the compact form is still the dense BFGS.
+    std::vector< VectorXd > spanned = steps;
+    spanned.emplace_back( steps[0] + steps[1] );
+    std::vector< VectorXd > spanned_changes = changes;
+    spanned_changes.emplace_back( a * spanned.back() );
+    const auto more = qn::compact_form( spanned, spanned_changes, gamma );
+    REQUIRE( more );
+    REQUIRE( qn::update_bfgs( b, spanned.back(), spanned_changes.back() ) );
+    const MatrixXd again = gamma * MatrixXd::Identity( 4, 4 ) + more->u * more->c * more->u.transpose();
+    CHECK( ( again - b ).cwiseAbs().maxCoeff() < 1e-10 * b.cwiseAbs().maxCoeff() );
+}
+
+TEST_CASE(
+    "The limited-memory BFGS: the solves on it, W positive definite (Q5)",
+    "[problem][sqp][sparse][quasi-newton][bfgs][low-rank]" )
+{
+    // Every W the solver asks for, its diagonal and its low-rank part together: the least eigenvalue relative to its
+    // largest entry.
+    const auto limited = []( const pr::SparseProblem& exact, std::size_t memory )
+    {
+        auto counts = std::make_shared< pr::QuasiNewtonCounts >();
+        auto p = pr::with_hessian_by_updates(
+            exact, { .update = pr::QuasiNewtonUpdate::LimitedBfgs, .memory = memory }, {}, counts );
+        REQUIRE( p );
+        auto least = std::make_shared< double >( 0.0 );
+        p->low_rank = [least, h = p->hessian, l = p->low_rank]( const VectorXd& z, double sigma, const VectorXd& y )
+        {
+            auto low = l( z, sigma, y );
+            const auto w = h( z, sigma, y );
+            if ( low && w )
+            {
+                MatrixXd full = MatrixXd( pr::SparseMatrix( w->selfadjointView< Eigen::Lower >() ) );
+                if ( low->u.cols() > 0 )
+                {
+                    full += low->u * low->c * low->u.transpose();
+                }
+                const double size = std::max( full.cwiseAbs().maxCoeff(), 1e-300 );
+                *least = std::min( *least, Eigen::SelfAdjointEigenSolver< MatrixXd >( full ).eigenvalues()[0] / size );
+            }
+            return low;
+        };
+        return std::tuple{ std::move( *p ), least, counts };
+    };
+    for ( const HsProblem& hs : hock_schittkowski() )
+    {
+        INFO( hs.name );
+        const auto [problem, least, counts] = limited( hs.sparse, 6 );
+        const auto r = pr::minimise_sparse( problem, hs.start );
+        REQUIRE( r );
+        std::println(
+            "limited-memory BFGS: {}: f {:.9f}, {} iterations, {} updates, {} skipped; W's least eigenvalue {:.1e}",
+            hs.name, r->f, r->iterations, counts->updates, counts->skipped, *least );
+        CHECK( *least > -1e-12 );
+        CHECK( r->converged );
+        CHECK( ( r->z - hs.optimum ).cwiseAbs().maxCoeff() < hs.tolerance );
+    }
+    // The minimum time problem (64 unknowns): the duration free, a Hessian of either sign by the exact one.
+    const MinimumTime mt{ .n = 20 };
+    const auto reference = pr::minimise_sparse( mt.problem(), mt.start( false ) );
+    REQUIRE( reference );
+    for ( const std::size_t memory : { std::size_t{ 3 }, std::size_t{ 6 }, std::size_t{ 20 } } )
+    {
+        const auto [problem, least, counts] = limited( mt.problem(), memory );
+        const auto r = pr::minimise_sparse( problem, mt.start( false ) );
+        REQUIRE( r );
+        std::println(
+            "limited-memory BFGS: minimum time, {} pairs: T {:.9f} in {} iterations (exact {:.9f} in {}); W's least "
+            "eigenvalue {:.1e}",
+            memory, r->f, r->iterations, reference->f, reference->iterations, *least );
+        CHECK( *least > -1e-12 );
+        CHECK( r->converged );
+        CHECK( std::abs( r->f - reference->f ) < 1e-8 );
+    }
+}
+
+TEST_CASE( "A problem's own low-rank Hessian (section 1)", "[problem][sqp][sparse][low-rank]" )
+{
+    // min 1/2 x^T ( D + u c u^T ) x - b^T x subject to x0 + x1 + x2 = 1, x3 - x4 = 0.5, 0 <= x5: its Hessian given as
+    // the diagonal and the low-rank part, and as the dense matrix: the same answer.
+    const VectorXd d{ { 2.0, 1.0, 3.0, 1.5, 2.5, 1.0 } };
+    MatrixXd u( 6, 2 );
+    u << 1.0, 0.0, 0.5, 1.0, 0.0, -1.0, 0.3, 0.2, -0.4, 0.6, 0.1, 0.1;
+    const MatrixXd c{ { 0.8, 0.1 }, { 0.1, 0.5 } };
+    const MatrixXd h = MatrixXd( d.asDiagonal() ) + u * c * u.transpose();
+    const VectorXd b{ { 1.0, -0.5, 0.2, 0.3, 0.0, -1.0 } };
+    const auto problem = [&]( bool low_rank )
+    {
+        pr::SparseProblem p{ .variables = { { .name = "x0" },
+                                            { .name = "x1" },
+                                            { .name = "x2" },
+                                            { .name = "x3" },
+                                            { .name = "x4" },
+                                            { .name = "x5", .lower = 0.0 } },
+                             .constraints = { { .name = "sum", .target = 1.0, .tolerance = 1e-12 },
+                                              { .name = "difference", .target = 0.5, .tolerance = 1e-12 } } };
+        p.objective = [h, b]( const VectorXd& x ) -> std::expected< pr::ObjectiveValue, pr::Error >
+        { return pr::ObjectiveValue{ .f = 0.5 * x.dot( h * x ) - b.dot( x ), .gradient = h * x - b }; };
+        const auto jacobian = []
+        {
+            pr::SparseMatrix out( 2, 6 );
+            out.insert( 0, 0 ) = 1.0;
+            out.insert( 0, 1 ) = 1.0;
+            out.insert( 0, 2 ) = 1.0;
+            out.insert( 1, 3 ) = 1.0;
+            out.insert( 1, 4 ) = -1.0;
+            out.makeCompressed();
+            return out;
+        };
+        p.values = []( const VectorXd& x ) -> std::expected< VectorXd, pr::Error >
+        { return VectorXd{ { x[0] + x[1] + x[2], x[3] - x[4] } }; };
+        p.derivatives = [jacobian]( const VectorXd& x ) -> std::expected< pr::SparseEvaluation, pr::Error >
+        {
+            return pr::SparseEvaluation{ .g = VectorXd{ { x[0] + x[1] + x[2], x[3] - x[4] } }, .jacobian = jacobian() };
+        };
+        if ( low_rank )
+        {
+            p.hessian = [d]( const VectorXd&, double sigma,
+                             const VectorXd& ) -> std::expected< pr::SparseMatrix, pr::Error >
+            {
+                pr::SparseMatrix out( 6, 6 );
+                for ( Eigen::Index i = 0; i < 6; ++i )
+                {
+                    out.insert( i, i ) = sigma * d[i];
+                }
+                return out;
+            };
+            p.low_rank =
+                [u, c]( const VectorXd&, double sigma, const VectorXd& ) -> std::expected< pr::LowRank, pr::Error >
+            { return pr::LowRank{ .u = u, .c = sigma * c }; };
+        }
+        else
+        {
+            p.hessian = [h]( const VectorXd&, double sigma,
+                             const VectorXd& ) -> std::expected< pr::SparseMatrix, pr::Error >
+            { return pr::SparseMatrix( ( sigma * h ).sparseView() ); };
+        }
+        return p;
+    };
+    const VectorXd start = VectorXd::Zero( 6 );
+    const auto a = pr::minimise_sparse( problem( true ), start );
+    const auto e = pr::minimise_sparse( problem( false ), start );
+    REQUIRE( a );
+    REQUIRE( e );
+    std::println(
+        "a low-rank Hessian: {} iterations, f {:.12f}; the dense one's {} iterations, f {:.12f}", a->iterations, a->f,
+        e->iterations, e->f );
+    CHECK( a->converged );
+    CHECK( ( a->z - e->z ).cwiseAbs().maxCoeff() < 1e-9 );
+    CHECK( a->iterations == e->iterations );
 }
 
 namespace

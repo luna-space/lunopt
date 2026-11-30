@@ -191,7 +191,8 @@ def main():
     parser.add_argument("--max-size", type=int, default=10_000, help="n + m at most (larger: skipped)")
     parser.add_argument("--cores", type=int, default=CORES)
     parser.add_argument("--hessian", default="exact",
-                        choices=["exact", "differences", "derived", "updates", "updates-differences", "updates-bfgs"],
+                        choices=["exact", "differences", "derived", "updates", "updates-differences", "updates-bfgs",
+                                 "updates-lbfgs"],
                         help="LUNOPT's Hessian: CUTEst's, or by differences on CUTEst's pattern or the derived one, or "
                              "by quasi-Newton updates from zero or from differences on the derived pattern, or by "
                              "the damped BFGS update of the Lagrangian's (positive semi-definite)")

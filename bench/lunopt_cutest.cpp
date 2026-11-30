@@ -8,7 +8,8 @@
 //
 //   lunopt_cutest --problem DIR --solver lunopt|ipopt|none|OTHER --record FILE [--max-iterations 3000]
 //                 [--max-seconds 300] [--tolerance 1e-8] [--ipopt LIBRARY] [--point yes] [--log yes]
-//                 [--hessian exact|differences|derived|updates|updates-differences|updates-bfgs] [--central yes|no]
+//                 [--hessian exact|differences|derived|updates|updates-differences|updates-bfgs|updates-lbfgs]
+//                 [--central yes|no]
 //                 [--options NAME=VALUE,...] [--start FILE] [--fallback no] [--factor auto|supernodal|simplicial]
 //                 [--threads N]
 //
@@ -232,7 +233,7 @@ std::optional< Arguments > parse( int argc, char** argv )
         a.solver == "lunopt" || a.solver == "ipopt" || a.solver == "none" || ( others && !a.solver.empty() );
     if ( a.problem.empty() || a.record.empty() || !known ||
          ( a.hessian != "exact" && a.hessian != "differences" && a.hessian != "derived" && a.hessian != "updates" &&
-           a.hessian != "updates-differences" && a.hessian != "updates-bfgs" ) ||
+           a.hessian != "updates-differences" && a.hessian != "updates-bfgs" && a.hessian != "updates-lbfgs" ) ||
          argc % 2 == 0 )
     {
         return std::nullopt;
@@ -467,8 +468,9 @@ int main( int argc, char** argv )
             auto updates = lunopt::with_hessian_by_updates(
                 std::move( problem ),
                 { .start = from_differences ? lunopt::QuasiNewtonStart::Differences : lunopt::QuasiNewtonStart::Zero,
-                  .update = args->hessian == "updates-bfgs" ? lunopt::QuasiNewtonUpdate::DampedBfgs
-                                                            : lunopt::QuasiNewtonUpdate::SymmetricRankOne,
+                  .update = args->hessian == "updates-bfgs"    ? lunopt::QuasiNewtonUpdate::DampedBfgs
+                            : args->hessian == "updates-lbfgs" ? lunopt::QuasiNewtonUpdate::LimitedBfgs
+                                                               : lunopt::QuasiNewtonUpdate::SymmetricRankOne,
                   .differences = lunopt::DifferenceOptions{ .central = args->central } },
                 first, counts );
             if ( !updates )

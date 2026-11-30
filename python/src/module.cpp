@@ -373,7 +373,11 @@ lunopt::QuasiNewtonUpdate update_of( const std::string& name )
     {
         return lunopt::QuasiNewtonUpdate::DampedBfgs;
     }
-    throw nb::value_error( R"(lunopt: the quasi-Newton's update is "sr1" or "bfgs")" );
+    if ( name == "lbfgs" )
+    {
+        return lunopt::QuasiNewtonUpdate::LimitedBfgs;
+    }
+    throw nb::value_error( R"(lunopt: the quasi-Newton's update is "sr1", "bfgs" or "lbfgs")" );
 }
 
 // The objective's value alone (SparseProblem::objective_value).
@@ -412,7 +416,7 @@ nb::tuple minimise_sparse(
     lunopt::SqpOptions options, const std::optional< nb::callable >& progress,
     const std::optional< nb::tuple >& pattern, const std::optional< nb::tuple >& structure, bool central,
     const std::optional< std::string >& quasi_newton, const std::string& quasi_newton_update,
-    const std::optional< nb::callable >& objective_value )
+    const std::optional< nb::callable >& objective_value, std::size_t quasi_newton_memory )
 {
     const lunopt::QuasiNewtonUpdate update = update_of( quasi_newton_update );
     check_start( z, variables.size() );
@@ -454,6 +458,7 @@ nb::tuple minimise_sparse(
             std::move( p ),
             lunopt::QuasiNewtonOptions{ .start = *updates_from,
                                         .update = update,
+                                        .memory = quasi_newton_memory,
                                         .differences = lunopt::DifferenceOptions{ .central = central } },
             first, counts );
         if ( !updates )
@@ -797,7 +802,7 @@ NB_MODULE( _lunopt, m )
         "minimise_sparse", &minimise_sparse, "variables"_a, "constraints"_a, "objective"_a, "values"_a, "derivatives"_a,
         "hessian"_a.none(), "z"_a, "options"_a, "progress"_a = nb::none(), "pattern"_a = nb::none(),
         "structure"_a = nb::none(), "central"_a = true, "quasi_newton"_a = nb::none(), "quasi_newton_update"_a = "sr1",
-        "objective_value"_a = nb::none(),
+        "objective_value"_a = nb::none(), "quasi_newton_memory"_a = 6,
         "The sparse SQP (lunopt::minimise_sparse) on Python's functions, its Hessian the problem's, by differences on "
         "a "
         "pattern or the derivatives' structure, or by quasi-Newton updates (this module's docstring): ( result, "
