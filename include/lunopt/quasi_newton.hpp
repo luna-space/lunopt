@@ -38,6 +38,25 @@
 // function's entries as it reads the Lagrangian's, a function's pattern lying within the Lagrangian's. The pattern the
 // one given, or (D3)'s from the first Jacobian's structure with the objective's curvature on its diagonal (its other
 // entries then left to the updates).
+//
+// QuasiNewtonUpdate::DampedBfgs keeps W positive definite instead, for problems whose Lagrangian's Hessian is so
+// indefinite on the constraints' null space that the inertia correction's shifts make the steps short: the whole
+// Lagrangian's, one dense matrix over the unknowns, by the BFGS formula with Powell's damping on its gradient's change
+// for the solver's weights at the new point (sigma, y: its call's there),
+//
+//   s = z+ - z,  y = grad L( z+ ) - grad L( z ),  grad L = sigma grad f + J^T y,  theta = 1 where s^T y >= 0.2 s^T B s,
+//   else 0.8 s^T B s / ( s^T B s - s^T y ),  r = theta y + ( 1 - theta ) B s,
+//   B += r r^T / ( s^T r ) - B s s^T B / ( s^T B s )                                                            (Q4)
+//
+// (Powell, 1978; Nocedal and Wright, Numerical Optimization, procedure 18.2), s^T r >= 0.2 s^T B s > 0, in the
+// unknowns' scales the problem gives (s / scale, y scale: W = diag( 1 / scale ) B diag( 1 / scale )). B starts at
+// its first update as the scaled identity ( y^T y / | s^T y | ) I there (Shanno and Phua's scaling; | y | / | s | where
+// s^T y is 0), and is W whatever weights are asked (a metric for the restoration's and the fallback's subproblems too).
+// Dense: for the problems that need it, whose functions are propagations (single and multiple shooting, an arc's
+// adjoints), of hundreds of unknowns; refused beyond `dense_limit`. Not per function: positive definite blocks lose the
+// curvature one function cancels in another (each function's damped BFGS took 138 iterations on a single shooting
+// problem the rank-one updates solve in 10, and did not converge on its multiple shooting form). The start by
+// differences is the symmetric rank-one update's only.
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -68,12 +87,22 @@ enum class QuasiNewtonStart : std::uint8_t
     Differences, // every element its function's Hessian by differences at the first point
 };
 
+enum class QuasiNewtonUpdate : std::uint8_t
+{
+    SymmetricRankOne, // (Q1): each function's own curvature, of either sign; W for any weights
+    DampedBfgs,       // (Q4): the Lagrangian's, dense and positive definite
+};
+
 // NOLINTBEGIN(readability-redundant-member-init): explicit {} so that designated initialisers may omit them
 struct QuasiNewtonOptions
 {
     QuasiNewtonStart start{ QuasiNewtonStart::Zero };
-    double skip{ 1e-8 };             // (Q1): the update skipped where | r^T s | < skip | r | | s |
-    std::size_t largest{ 200 };      // the objective beyond it by differences, a constraint by its diagonal (Q3)
+    QuasiNewtonUpdate update{ QuasiNewtonUpdate::SymmetricRankOne };
+    double skip{ 1e-8 };        // (Q1): the update skipped where | r^T s | < skip | r | | s |
+    std::size_t largest{ 200 }; // the objective beyond it by differences, a constraint by its diagonal (Q3)
+    // (Q4): the most unknowns (the solver's, slacks included). The dense block's factor costs their cube: on CUTEst's
+    // control problems 4 s an iteration at 600, 18 s at 1000, 150 s at 2000.
+    std::size_t dense_limit{ 1000 };
     DifferenceOptions differences{}; // the start's steps
 };
 
@@ -126,6 +155,7 @@ struct State
     Eigen::VectorXd last_gradient{};
     RowMatrix last_jacobian{};
     std::vector< Element > elements{}; // the objective's, then the constraints' in their order
+    Eigen::MatrixXd lagrangian{};      // (Q4)'s B
     // A large objective's Hessian by differences: its groups, and its lower triangle at the last point.
     std::optional< HessianGroups > objective_groups{};
     std::vector< Triplet > objective_entries{};
@@ -282,6 +312,42 @@ inline void grow_all( State& s, const Eigen::VectorXd& gradient, const RowMatrix
         return false;
     }
     e.b.noalias() += ( r / rs ) * r.transpose();
+    return true;
+}
+
+// (Q4) on B; true where it changed it.
+[[nodiscard]] inline bool update_bfgs( Eigen::MatrixXd& b, const Eigen::VectorXd& s, const Eigen::VectorXd& y )
+{
+    const double ss = s.squaredNorm();
+    if ( !( ss > 0.0 ) || !y.allFinite() || y.isZero( 0.0 ) )
+    {
+        return false;
+    }
+    const double sy = s.dot( y );
+    if ( b.isZero( 0.0 ) ) // its first update: the scaled identity
+    {
+        const double scale = sy != 0.0 ? y.squaredNorm() / std::abs( sy ) : std::sqrt( y.squaredNorm() / ss );
+        if ( !( scale > 0.0 ) || !std::isfinite( scale ) )
+        {
+            return false;
+        }
+        b.diagonal().setConstant( scale );
+    }
+    const Eigen::VectorXd bs = b * s;
+    const double sbs = s.dot( bs );
+    if ( !( sbs > 0.0 ) )
+    {
+        return false;
+    }
+    const double theta = sy >= 0.2 * sbs ? 1.0 : 0.8 * sbs / ( sbs - sy );
+    const Eigen::VectorXd r = theta * y + ( 1.0 - theta ) * bs;
+    const double sr = s.dot( r );
+    if ( !( sr > 0.0 ) || !std::isfinite( sr ) )
+    {
+        return false;
+    }
+    b.noalias() += ( r / sr ) * r.transpose() - ( bs / sbs ) * bs.transpose();
+    b = 0.5 * ( b + b.transpose() ).eval(); // symmetric to the last bit
     return true;
 }
 
@@ -792,6 +858,76 @@ inline void read_objective(
     return objective_by_differences( s, *s.objective_groups, z, gradient );
 }
 
+// (Q4)'s W = diag( 1 / scale ) B diag( 1 / scale ), its lower triangle as a sparse matrix (the entries exactly zero
+// left out).
+[[nodiscard]] inline SparseMatrix lower_of( const Eigen::MatrixXd& b, const Eigen::VectorXd& scale )
+{
+    std::vector< Triplet > t;
+    for ( Eigen::Index c = 0; c < b.cols(); ++c )
+    {
+        for ( Eigen::Index r = c; r < b.rows(); ++r )
+        {
+            if ( b( r, c ) != 0.0 )
+            {
+                t.emplace_back( r, c, b( r, c ) / ( scale[r] * scale[c] ) );
+            }
+        }
+    }
+    SparseMatrix out( b.rows(), b.cols() );
+    out.setFromTriplets( t.begin(), t.end() );
+    out.makeCompressed();
+    return out;
+}
+
+// W at z by (Q4): B updated where z is a new one, on the Lagrangian's gradient's change for the weights of this call,
+// in the unknowns' scales.
+[[nodiscard]] inline std::expected< SparseMatrix, Error > bfgs_hessian(
+    State& s, const Eigen::VectorXd& z, double sigma, const Eigen::VectorXd& y )
+{
+    Eigen::VectorXd scale( z.size() );
+    for ( Eigen::Index j = 0; j < z.size(); ++j )
+    {
+        const double v = s.inner.variables[static_cast< std::size_t >( j )].scale;
+        scale[j] = v > 0.0 && std::isfinite( v ) ? v : 1.0;
+    }
+    if ( s.last && same( s.last, z ) )
+    {
+        return lower_of( s.lagrangian, scale );
+    }
+    auto at = derivatives_at( s, z );
+    if ( !at )
+    {
+        return std::unexpected{ at.error() };
+    }
+    if ( !s.last )
+    {
+        s.lagrangian = Eigen::MatrixXd::Zero( z.size(), z.size() );
+    }
+    else
+    {
+        const Eigen::VectorXd step = z - *s.last;
+        Eigen::VectorXd change = sigma * ( at->first - s.last_gradient );
+        if ( y.size() > 0 )
+        {
+            change += at->second.transpose() * y - s.last_jacobian.transpose() * y;
+        }
+        if ( update_bfgs(
+                 s.lagrangian, Eigen::VectorXd{ step.cwiseQuotient( scale ) },
+                 Eigen::VectorXd{ change.cwiseProduct( scale ) } ) )
+        {
+            ++s.counts->updates;
+        }
+        else
+        {
+            ++s.counts->skipped;
+        }
+    }
+    s.last = z;
+    s.last_gradient = std::move( at->first );
+    s.last_jacobian = std::move( at->second );
+    return lower_of( s.lagrangian, scale );
+}
+
 // W at z: the elements started at the first point, updated where z is a new one (Q1, Q3), assembled (Q2).
 [[nodiscard]] inline std::expected< SparseMatrix, Error > hessian(
     State& s, const Eigen::VectorXd& z, double sigma, const Eigen::VectorXd& y )
@@ -801,6 +937,10 @@ inline void read_objective(
     {
         return std::unexpected{ error(
             std::format( "{} weights for {} constraints", y.size(), s.inner.equations() ) ) };
+    }
+    if ( s.options.update == QuasiNewtonUpdate::DampedBfgs )
+    {
+        return bfgs_hessian( s, z, sigma, y );
     }
     if ( s.last && same( s.last, z ) )
     {
@@ -857,6 +997,18 @@ inline void read_objective(
          !( options.differences.central_step > 0.0 ) )
     {
         return std::unexpected{ error( "the skipping threshold must be at least 0 and the steps positive" ) };
+    }
+    if ( options.update == QuasiNewtonUpdate::DampedBfgs && options.start == QuasiNewtonStart::Differences )
+    {
+        return std::unexpected{ error( "the start by differences is the symmetric rank-one update's only" ) };
+    }
+    if ( options.update == QuasiNewtonUpdate::DampedBfgs && p.unknowns() > options.dense_limit )
+    {
+        return std::unexpected{ error(
+            std::format(
+                "the damped BFGS update is dense: at most {} unknowns, not {} (the rank-one update's or the "
+                "differences' Hessian for larger problems)",
+                options.dense_limit, p.unknowns() ) ) };
     }
     auto s = std::make_shared< State >(
         State{ .inner = p,

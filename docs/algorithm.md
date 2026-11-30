@@ -2,8 +2,8 @@
 
 LUNOPT, the Lightweight Unified Nonlinear OPTimiser, minimises a smooth objective subject to smooth equality
 constraints and bounds. This document is its algorithm, with the equations the code's comments cite by number: (1) to
-(28) here, (D1) to (D4) for the Hessian by differences, (Q1) to (Q3) for the quasi-Newton Hessian and (S1) to (S6) for
-the sensitivity. It describes LUNOPT 0.17.0.
+(28) here, (D1) to (D4) for the Hessian by differences, (Q1) to (Q4) for the quasi-Newton Hessian and (S1) to (S6) for
+the sensitivity. It describes LUNOPT 0.19.0.
 
 LUNOPT holds:
 
@@ -31,6 +31,10 @@ objective; l and u the bounds; scaled quantities carry a hat. Vectors are column
 A constraint is an equation with a target `t_i` and a tolerance `τ_i`, which says when it is met. A bound may be
 infinite. The problem gives `g` alone (at the trial points of a line search), `g` with its sparse Jacobian (at the
 points accepted), the objective with its gradient, and the Lagrangian's Hessian (5) or the means to have it (section 7).
+It may also give the objective's value alone (`objective_value`): the trial points then take that, and the gradient
+comes at the points accepted, for an objective whose gradient costs as much as the whole Jacobian (pygmo's problems
+evaluate the gradient of the objective and of every constraint in one call), so that a trial point the line search
+refuses costs no gradient.
 
 **Inequalities.** The solvers know equations and bounds only: a nonlinear inequality, or a range, becomes an equation on
 a slack unknown whose bounds carry it (the second line of (1); `c( x ) ≤ 0` has `c_L = −∞`, `c_U = 0`). The Python layer
@@ -502,6 +506,30 @@ along s (Zhu, Nazareth and Wolkowicz 1999):
 The elements start at zero (the default), or at their functions' Hessians by one round of differences at the first
 point, on the groups (D2) of a pattern.
 
+**By damped BFGS updates** (`QuasiNewtonUpdate::DampedBfgs`), for problems whose Lagrangian's Hessian is so indefinite
+on the constraints' null space that the inertia correction's shifts (8) make the steps short: W kept positive definite,
+the whole Lagrangian's as one dense matrix over the unknowns, by the BFGS formula with Powell's damping on the change of
+the Lagrangian's gradient for the weights of the solver's call at the new point:
+
+```
+(Q4) s = z⁺ − z,   y = ∇L( z⁺ ) − ∇L( z ),   ∇L = σ ∇f + Jᵀ y,
+     θ = 1 where sᵀ y ≥ 0.2 sᵀ B s,  else  0.8 sᵀ B s / ( sᵀ B s − sᵀ y ),   r = θ y + ( 1 − θ ) B s,
+     B ← B + r rᵀ / ( sᵀ r ) − B s sᵀ B / ( sᵀ B s )
+```
+
+(Powell 1978; Nocedal and Wright, procedure 18.2), so that `sᵀ r ≥ 0.2 sᵀ B s > 0`. It works in the unknowns' scales the
+problem gives (`s / scale`, `y · scale`; `W = diag( 1 / scale ) B diag( 1 / scale )`), as the solver does: in the
+problem's own units the same updates took four times the iterations on a single shooting problem. B is zero at the first
+point (the trust region's regularisation (11) makes the first step), and its first update starts from the scaled
+identity `( yᵀ y / | sᵀ y | ) I` (Shanno and Phua 1978). It serves whatever weights are asked (the restoration's and the
+fallback's subproblems too). It is not partitioned: positive definite elements lose the curvature one function cancels
+in another (each function's damped BFGS took fourteen times the rank-one updates' iterations on that single shooting
+problem, and did not converge on its multiple shooting form). Dense, for problems of hundreds of unknowns whose
+evaluations are propagations: the dense block's factor costs the cube of the unknowns (on CUTEst's control problems 4 s
+an iteration at 600 unknowns, 18 s at 1000, 150 s at 2000), and it is refused beyond `dense_limit` (1000, slacks
+included); never started by differences. On a problem whose differenced Hessian needed shifts of 10^4 to 10^8 (a
+low-thrust transfer's adjoint controls, 254 unknowns), it needed none and took one gradient an iteration.
+
 ## 8. An optimum's parametric sensitivity
 
 `sensitivity.hpp`, after Fiacco (1983) and Büskens and Maurer (2001). At a converged answer z* with multipliers λ and ν
@@ -597,6 +625,7 @@ start. A restoration's iterations are marked.
 - Powell, "A fast algorithm for nonlinearly constrained optimization calculations", in Watson (ed.), Numerical
   Analysis, Lecture Notes in Mathematics 630, Springer (1978).
 - Powell, Toint, "On the estimation of sparse Hessian matrices", SIAM Journal on Numerical Analysis 16 (1979).
+- Shanno, Phua, "Matrix conditioning and nonlinear optimization", Mathematical Programming 14 (1978).
 - Wächter, Biegler, "Line search filter methods for nonlinear programming: motivation and global convergence", SIAM
   Journal on Optimization 16 (2005); "On the implementation of an interior-point filter line-search algorithm for
   large-scale nonlinear programming", Mathematical Programming 106 (2006).

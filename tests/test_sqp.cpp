@@ -13,6 +13,7 @@
 #include <expected>
 #include <format>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <print>
 #include <ranges>
@@ -22,6 +23,7 @@
 #include <vector>
 
 #include <Eigen/Core>
+#include <Eigen/Eigenvalues>
 #include <Eigen/LU>
 #include <Eigen/SparseCore>
 #include <catch2/catch_test_macros.hpp>
@@ -1736,6 +1738,201 @@ TEST_CASE(
             reference->iterations, derivatives, counts->updates, counts->skipped );
         CHECK( r->converged );
         CHECK( std::abs( r->f - reference->f ) < 1e-8 );
+    }
+}
+
+TEST_CASE( "The Hessian by damped BFGS updates: the update (Q4)", "[problem][quasi-newton][bfgs]" )
+{
+    namespace qn = pr::detail::quasi_newton_impl;
+    MatrixXd b = MatrixXd::Zero( 3, 3 );
+    // The first update: the scaled identity, then BFGS: the secant condition met where the curvature is positive.
+    const VectorXd s{ { 0.3, -0.1, 0.4 } };
+    const VectorXd y{ { 1.0, 0.2, 0.6 } };
+    REQUIRE( qn::update_bfgs( b, s, y ) );
+    CHECK( ( b * s - y ).cwiseAbs().maxCoeff() < 1e-14 );
+    // Negative curvature along a step: damped, B stays positive definite and s^T B+ s = 0.2 s^T B s.
+    const VectorXd t{ { -0.2, 0.5, 0.1 } };
+    const double before = t.dot( b * t );
+    REQUIRE( qn::update_bfgs( b, t, -0.3 * ( b * t ) ) );
+    CHECK( std::abs( t.dot( b * t ) - 0.2 * before ) < 1e-14 * before );
+    const Eigen::SelfAdjointEigenSolver< MatrixXd > eigen( b );
+    CHECK( eigen.eigenvalues().minCoeff() > 0.0 );
+    CHECK( ( b - b.transpose() ).cwiseAbs().maxCoeff() == 0.0 );
+    // No change of the gradient: nothing to learn.
+    CHECK( !qn::update_bfgs( b, t, VectorXd::Zero( 3 ) ) );
+    // The start by differences is the symmetric rank-one update's only; the dense update has its limit.
+    CHECK( !pr::with_hessian_by_updates(
+        quadratics(), { .start = pr::QuasiNewtonStart::Differences, .update = pr::QuasiNewtonUpdate::DampedBfgs } ) );
+    CHECK( !pr::with_hessian_by_updates(
+        quadratics(), { .update = pr::QuasiNewtonUpdate::DampedBfgs, .dense_limit = 3 } ) );
+}
+
+namespace
+{
+
+// The smallest eigenvalue of W (lower triangle) relative to its largest entry.
+double smallest_relative( const pr::SparseMatrix& lower )
+{
+    if ( lower.nonZeros() == 0 )
+    {
+        return 0.0;
+    }
+    const MatrixXd w = full_of( lower );
+    const Eigen::SelfAdjointEigenSolver< MatrixXd > eigen( w );
+    return eigen.eigenvalues().minCoeff() / std::max( w.cwiseAbs().maxCoeff(), 1e-300 );
+}
+
+// The problem with its Hessian by damped BFGS updates, every W the solver asks for checked: its smallest eigenvalue
+// relative to its largest entry, the least met.
+struct Watched
+{
+    pr::SparseProblem problem;
+    std::shared_ptr< double > least;
+    std::shared_ptr< pr::QuasiNewtonCounts > counts;
+};
+
+Watched watched( const pr::SparseProblem& exact, std::size_t largest = 200 )
+{
+    auto counts = std::make_shared< pr::QuasiNewtonCounts >();
+    auto p = pr::with_hessian_by_updates(
+        exact, { .update = pr::QuasiNewtonUpdate::DampedBfgs, .largest = largest }, {}, counts );
+    REQUIRE( p );
+    auto least = std::make_shared< double >( 0.0 );
+    p->hessian = [least, h = p->hessian]( const VectorXd& z, double sigma, const VectorXd& y )
+    {
+        auto w = h( z, sigma, y );
+        if ( w )
+        {
+            *least = std::min( *least, smallest_relative( *w ) );
+        }
+        return w;
+    };
+    return { .problem = std::move( *p ), .least = least, .counts = counts };
+}
+
+} // namespace
+
+TEST_CASE(
+    "The Hessian by damped BFGS updates: positive semi-definite, and the solves on it",
+    "[problem][sqp][sparse][quasi-newton][bfgs]" )
+{
+    for ( const HsProblem& hs : hock_schittkowski() )
+    {
+        INFO( hs.name );
+        const Watched w = watched( hs.sparse );
+        const auto r = pr::minimise_sparse( w.problem, hs.start );
+        REQUIRE( r );
+        const auto sr1 = pr::with_hessian_by_updates( hs.sparse );
+        REQUIRE( sr1 );
+        const auto rank_one = pr::minimise_sparse( *sr1, hs.start );
+        REQUIRE( rank_one );
+        std::println(
+            "bfgs: {}: f {:.9f}, {} iterations (rank one {}), {} updates; W's least eigenvalue {:.1e} of its largest "
+            "entry",
+            hs.name, r->f, r->iterations, rank_one->iterations, w.counts->updates, *w.least );
+        CHECK( *w.least > -1e-12 );
+        CHECK( r->converged );
+        CHECK( ( r->z - hs.optimum ).cwiseAbs().maxCoeff() < hs.tolerance );
+    }
+    // The minimum time problem: the duration free, a Hessian of either sign by the exact one.
+    const MinimumTime mt{ .n = 20 };
+    const Watched w = watched( mt.problem() );
+    const auto r = pr::minimise_sparse( w.problem, mt.start( false ) );
+    REQUIRE( r );
+    const auto reference = pr::minimise_sparse( mt.problem(), mt.start( false ) );
+    REQUIRE( reference );
+    std::println(
+        "bfgs: minimum time: T {:.9f} in {} iterations (exact {:.9f} in {}), {} updates; W's least eigenvalue {:.1e}",
+        r->f, r->iterations, reference->f, reference->iterations, w.counts->updates, *w.least );
+    CHECK( *w.least > -1e-12 );
+    CHECK( r->converged );
+    CHECK( std::abs( r->f - reference->f ) < 1e-8 );
+}
+
+namespace
+{
+
+// The problem with its objective's calls counted, and (`alone`) its value alone given as well, its calls counted too.
+struct Counted
+{
+    pr::SparseProblem problem;
+    std::shared_ptr< int > gradients = std::make_shared< int >( 0 );
+    std::shared_ptr< int > values = std::make_shared< int >( 0 );
+};
+
+Counted counted( pr::SparseProblem p, bool alone )
+{
+    Counted out;
+    const pr::Objective inner = p.objective;
+    p.objective = [inner, n = out.gradients]( const VectorXd& z )
+    {
+        ++*n;
+        return inner( z );
+    };
+    if ( alone )
+    {
+        p.objective_value = [inner, n = out.values]( const VectorXd& z ) -> std::expected< double, pr::Error >
+        {
+            ++*n;
+            auto f = inner( z );
+            if ( !f )
+            {
+                return std::unexpected{ f.error() };
+            }
+            return f->f;
+        };
+    }
+    out.problem = std::move( p );
+    return out;
+}
+
+} // namespace
+
+TEST_CASE( "The objective's value alone at the trial points (section 1)", "[problem][sqp][sparse]" )
+{
+    // The same iterations to the bit, with the objective's gradient at the start and the points accepted alone: the
+    // trial points refused cost none. With the exact Hessian and with the damped BFGS updates (whose Hessian asks for
+    // the gradient at the points accepted, which it then finds evaluated).
+    const MinimumTime mt{ .n = 20 };
+    std::vector< std::pair< std::string, std::pair< pr::SparseProblem, VectorXd > > > cases;
+    for ( const HsProblem& hs : hock_schittkowski() )
+    {
+        cases.push_back( { hs.name, { hs.sparse, hs.start } } );
+    }
+    cases.push_back( { "minimum time", { mt.problem(), mt.start( false ) } } );
+    for ( const bool bfgs : { false, true } )
+    {
+        for ( const auto& [name, problem_and_start] : cases )
+        {
+            INFO( name << ( bfgs ? ", damped BFGS" : ", exact" ) );
+            const auto& [problem, start] = problem_and_start;
+            const auto solve = [&, bfgs]( const Counted& c )
+            {
+                if ( !bfgs )
+                {
+                    return pr::minimise_sparse( c.problem, start );
+                }
+                auto updated = pr::with_hessian_by_updates(
+                    c.problem, pr::QuasiNewtonOptions{ .update = pr::QuasiNewtonUpdate::DampedBfgs } );
+                REQUIRE( updated );
+                return pr::minimise_sparse( *updated, start );
+            };
+            const Counted both = counted( problem, false );
+            const Counted alone = counted( problem, true );
+            const auto a = solve( both );
+            const auto b = solve( alone );
+            REQUIRE( a );
+            REQUIRE( b );
+            std::println(
+                "the objective's value alone: {}{}: {} iterations, {} evaluations; the gradient {} times, else {}",
+                name, bfgs ? " (damped BFGS)" : "", b->iterations, b->evaluations, *alone.gradients, *both.gradients );
+            CHECK( a->iterations == b->iterations );
+            CHECK( a->evaluations == b->evaluations );
+            CHECK( a->z == b->z );
+            CHECK( a->converged == b->converged );
+            CHECK( *alone.gradients <= *both.gradients );
+            CHECK( *alone.values > 0 );
+        }
     }
 }
 

@@ -130,11 +130,13 @@ LUNOPT does not, 4 end `Infeasible` (DRUGDISE, FLETCHER, LOOTSMA, FLOSP2TH), 4 a
 a point that does not meet the constraints, TRO41X9 and ROSEPETAL with none), 2 with an error (DITTERT, LHAIFAM),
 HS99EXP out of iterations and SAWPATH stalled.
 
-**The Hessian's methods on T1c** (the score of 44): CUTEst's exact Hessian 34.2 (0.12.0); by central differences on
-the pattern derived from the first derivatives (D3), checked by (D4), 30.4; by quasi-Newton updates (Q1) to (Q3) with
-the large objectives by differences, 31.1. On these problems the evaluations are cheap and the exact Hessian or the
-differences are the methods; the quasi-Newton Hessian is for problems whose evaluations are dear (shooting), where it
-takes several times fewer evaluations than the differences.
+**The Hessian's methods on T1c** (the score of 44): CUTEst's exact Hessian 34.2 (0.12.0); by central differences on the
+pattern derived from the first derivatives (D3), checked by (D4), 30.4; by quasi-Newton updates (Q1) to (Q3) with the
+large objectives by differences, 31.1; by damped BFGS updates of the whole Lagrangian (Q4), 6.0 (it solves the problems
+of up to 270 unknowns; the others, of 1000 to 6000, are beyond a dense matrix, 18 s an iteration at 1000). On these
+problems the evaluations are cheap and the exact Hessian or the differences are the methods; the quasi-Newton Hessian is
+for problems whose evaluations are dear (shooting), where it takes several times fewer evaluations than the differences,
+and the damped BFGS for those of hundreds of unknowns whose Hessian is too indefinite for the inertia correction.
 
 ## The history
 
@@ -156,6 +158,7 @@ takes several times fewer evaluations than the differences.
 | 0.16.0 | 113 | 663 | 37.7 | feasible answers: the time limit's best feasible point, the unknowns of large starts scaled (2) |
 | 0.17.0 | 113 | 664 | 37.7 | the feasibility search from the start pushed off its bounds (19); the KKT factor's 64-bit indices |
 | 0.18.0 | 113 | 665 | 37.7 | the KKT system's supernodal factor on threads (7), for systems of at least 20 000 rows |
+| 0.19.0 | 113 | 665 | 37.7 | the damped BFGS update (Q4) and the objective's value alone at trial points, beside the solver |
 
 IPOPT 3.13.3 throughout: T0 113, T1 678, T1c 43.0.
 

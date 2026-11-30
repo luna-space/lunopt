@@ -60,15 +60,19 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
     """LUNOPT's SQP as a pygmo algorithm.
 
     sqp( max_iterations=200, optimality=1e-6, tolerance=1e-8, method="auto", selection="best", replacement="best",
-         central=True )
+         central=True, quasi_newton_update="sr1" )
 
     method: "exact" (the sparse SQP on the problem's Hessians), "differences" (the sparse SQP on the Hessian by
         differences of the gradient), "quasi-newton" (the sparse SQP on each component's Hessian kept by symmetric
-        rank-one updates of its gradient's changes, from zero), "bfgs" (the dense SQP with a damped BFGS matrix) or "auto" (exact where the
-        problem has Hessians, else differences where it has a gradient, else bfgs). tolerance: the least tolerance of a
-        constraint (pygmo's c_tol where larger). selection, replacement: the individual optimised and the one its result replaces ("best", "worst",
-        "random" or an index), as pygmo's ipopt and nlopt. central: the differences central (lunopt.minimise's). set_verbosity( n ) prints every n-th iteration of the sparse
-        SQP; get_log() lists ( iteration, objective, infeasibility, stationarity, step, alpha ) of the last evolve.
+        rank-one updates of its gradient's changes, from zero, or the whole Lagrangian's by damped BFGS updates:
+        `quasi_newton_update`), "bfgs" (the dense SQP with a damped BFGS matrix) or "auto" (exact where the problem has
+        Hessians, else differences where it has a gradient, else bfgs). tolerance: the least tolerance of a constraint
+        (pygmo's c_tol where larger). selection, replacement: the individual optimised and the one its result replaces
+        ("best", "worst", "random" or an index), as pygmo's ipopt and nlopt. central: the differences central
+        (lunopt.minimise's). quasi_newton_update: the quasi-Newton's update, "sr1" or "bfgs" (positive definite, one
+        gradient an iteration, at most 1000 unknowns: lunopt.minimise's). set_verbosity( n ) prints every n-th iteration
+        of the sparse SQP; get_log() lists ( iteration, objective, infeasibility, stationarity, step, alpha ) of the
+        last evolve.
     """
 
     def __init__(
@@ -80,9 +84,12 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
         selection: str | int = "best",
         replacement: str | int = "best",
         central: bool = True,
+        quasi_newton_update: str = "sr1",
     ):
         if method not in METHODS:
             raise ValueError(f"lunopt.sqp: the method is one of {METHODS}")
+        if quasi_newton_update not in ("sr1", "bfgs"):
+            raise ValueError('lunopt.sqp: the quasi-Newton\'s update is "sr1" or "bfgs"')
         for name, policy in (("selection", selection), ("replacement", replacement)):
             if not (isinstance(policy, int) or policy in POLICIES):
                 raise ValueError(f"lunopt.sqp: the {name} is one of {POLICIES} or an index")
@@ -93,6 +100,7 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
         self.selection = selection
         self.replacement = replacement
         self.central = central
+        self.quasi_newton_update = quasi_newton_update
         self.verbosity = 0
         self._seed = None
         self._log = []
@@ -111,7 +119,8 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
         return (
             f"\tmethod: {self.method}\n\tmax iterations: {self.max_iterations}\n\toptimality: {self.optimality}\n"
             f"\tconstraint tolerance at least: {self.tolerance}\n\tselection: {self.selection}\n"
-            f"\treplacement: {self.replacement}\n\tverbosity: {self.verbosity}"
+            f"\treplacement: {self.replacement}\n\tquasi-Newton update: {self.quasi_newton_update}\n"
+            f"\tverbosity: {self.verbosity}"
         )
 
     def get_log(self) -> list:
@@ -174,6 +183,7 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
         return {
             "method": method,
             "central": self.central,
+            "quasi_newton_update": self.quasi_newton_update,
             "max_iterations": self.max_iterations,
             "optimality": self.optimality,
             "progress": progress,

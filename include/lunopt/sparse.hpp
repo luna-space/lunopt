@@ -45,6 +45,9 @@ using SparseDerivatives = std::function< std::expected< SparseEvaluation, Error 
 // (5) at z for the weights sigma (the objective's) and y (the constraints'): the lower triangle is read.
 using SparseHessian = std::function< std::expected< SparseMatrix, Error >(
     const Eigen::VectorXd& z, double sigma, const Eigen::VectorXd& y ) >;
+// f( z ) alone, for a problem whose objective costs less without its gradient (a gradient that comes with the
+// constraints' whole Jacobian, as pygmo's): the trial points take it, and an accepted point its gradient as well.
+using SparseObjectiveValue = std::function< std::expected< double, Error >( const Eigen::VectorXd& z ) >;
 
 // NOLINTBEGIN(readability-redundant-member-init): explicit {} so that designated initialisers may omit them
 struct SparseProblem
@@ -55,6 +58,7 @@ struct SparseProblem
     SparseValues values{};
     SparseDerivatives derivatives{};
     SparseHessian hessian{};
+    SparseObjectiveValue objective_value{}; // optional: else the trial points take `objective`, the gradient too
 
     [[nodiscard]] std::size_t unknowns() const noexcept { return variables.size(); }
     [[nodiscard]] std::size_t equations() const noexcept { return constraints.size(); }

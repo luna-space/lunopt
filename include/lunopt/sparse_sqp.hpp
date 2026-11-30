@@ -104,7 +104,7 @@ struct Point
 {
     Eigen::VectorXd z;    // scaled
     double f{ 0.0 };      // scaled
-    Eigen::VectorXd grad; // scaled
+    Eigen::VectorXd grad; // scaled; empty until accepted where the problem gives the objective's value alone
     Eigen::VectorXd c;    // r ( g - target )
     Eigen::VectorXd g;    // unscaled
     SparseMatrix j{};     // dc / dz^, once accepted
@@ -122,34 +122,81 @@ struct Point
     {
         return std::unexpected{ g.error() };
     }
-    auto f = p.objective( x );
-    if ( !f )
+    // The objective's value alone where the problem gives it (its gradient then once the point is accepted, by
+    // add_jacobian): a trial point refused costs no gradient.
+    ObjectiveValue f;
+    if ( p.objective_value )
     {
-        return std::unexpected{ f.error() };
+        auto value = p.objective_value( x );
+        if ( !value )
+        {
+            return std::unexpected{ value.error() };
+        }
+        f.f = *value;
     }
-    if ( g->size() != s.target.size() || f->gradient.size() != z.size() )
+    else
+    {
+        auto value = p.objective( x );
+        if ( !value )
+        {
+            return std::unexpected{ value.error() };
+        }
+        f = std::move( *value );
+        if ( f.gradient.size() != z.size() )
+        {
+            return std::unexpected{ error(
+                std::format( "a gradient of {} for {} unknowns", f.gradient.size(), z.size() ) ) };
+        }
+    }
+    if ( g->size() != s.target.size() )
     {
         return std::unexpected{ error(
-            std::format(
-                "{} constraint values for {} constraints, a gradient of {} for {} unknowns", g->size(), s.target.size(),
-                f->gradient.size(), z.size() ) ) };
+            std::format( "{} constraint values for {} constraints", g->size(), s.target.size() ) ) };
     }
     // A value that is not finite refuses the point, as the dense SQP's does: at the start the solve's error, at a trial
     // point a shorter step (the Python bindings' tests: a NaN objective at the start "converged" in no iteration).
-    if ( !g->allFinite() || !std::isfinite( f->f ) || !f->gradient.allFinite() )
+    if ( !g->allFinite() || !std::isfinite( f.f ) || !f.gradient.allFinite() )
     {
         return std::unexpected{ error( "the problem gave a value that is not finite" ) };
     }
     Point out{ .z = std::move( z ),
-               .f = f->f / s.objective,
-               .grad = f->gradient.cwiseProduct( s.variable ) / s.objective,
+               .f = f.f / s.objective,
+               .grad = {},
                .c = ( *g - s.target ).cwiseProduct( scaling.row ),
                .g = std::move( *g ) };
+    if ( f.gradient.size() > 0 )
+    {
+        out.grad = f.gradient.cwiseProduct( s.variable ) / s.objective;
+    }
     return out;
 }
 
-// The scaled Jacobian diag( r ) J diag( scale ).
-[[nodiscard]] inline std::expected< void, Error > add_jacobian(
+// The objective's gradient at a point whose values came without it (the problem's objective_value).
+[[nodiscard]] inline std::expected< void, Error > add_gradient(
+    const SparseProblem& p, const Scaling& scaling, Point& at )
+{
+    if ( at.grad.size() == at.z.size() )
+    {
+        return {};
+    }
+    const Scales& s = scaling.s;
+    auto f = p.objective( at.z.cwiseProduct( s.variable ) );
+    if ( !f )
+    {
+        return std::unexpected{ f.error() };
+    }
+    if ( f->gradient.size() != at.z.size() || !f->gradient.allFinite() )
+    {
+        return std::unexpected{ error(
+            std::format(
+                "the objective's gradient of {} for {} unknowns, or not finite", f->gradient.size(), at.z.size() ) ) };
+    }
+    at.grad = f->gradient.cwiseProduct( s.variable ) / s.objective;
+    return {};
+}
+
+// The scaled Jacobian diag( r ) J diag( scale ) alone (a projection's, which needs no objective).
+[[nodiscard]] inline std::expected< void, Error > add_constraint_jacobian(
     const SparseProblem& p, const Scaling& scaling, Point& at )
 {
     const Scales& s = scaling.s;
@@ -172,6 +219,17 @@ struct Point
     at.j = scaling.row.asDiagonal() * e->jacobian * s.variable.asDiagonal();
     at.j.makeCompressed();
     return {};
+}
+
+// An accepted point's derivatives: the objective's gradient where it has none yet, and the scaled Jacobian.
+[[nodiscard]] inline std::expected< void, Error > add_jacobian(
+    const SparseProblem& p, const Scaling& scaling, Point& at )
+{
+    if ( auto gradient = add_gradient( p, scaling, at ); !gradient )
+    {
+        return gradient;
+    }
+    return add_constraint_jacobian( p, scaling, at );
 }
 
 // (5) in the scaled unknowns for the scaled multipliers lambda: diag( scale ) W diag( scale ), W for sigma = 1 /
@@ -1473,7 +1531,7 @@ inline void keep_held( Eigen::VectorXd& q, const Eigen::VectorXd& sigma )
     {
         ++search.counters.projections;
         ++search.counters.jacobians;
-        if ( !add_jacobian( search.problem, search.scaling, x ) )
+        if ( !add_constraint_jacobian( search.problem, search.scaling, x ) )
         {
             return std::nullopt;
         }
@@ -2555,7 +2613,7 @@ inline void keep_best(
     {
         ++counters.projections;
         ++counters.jacobians;
-        if ( !add_jacobian( p, scaling, x ) )
+        if ( !add_constraint_jacobian( p, scaling, x ) )
         {
             return std::nullopt;
         }

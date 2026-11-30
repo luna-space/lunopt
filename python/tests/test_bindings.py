@@ -217,6 +217,20 @@ class QuasiNewtonTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             lunopt.minimise(problem, [1.0, 5.0, 5.0, 1.0], method="quasi-newton", quasi_newton_start="identity")
 
+    def test_hs71_by_damped_bfgs(self):
+        # The damped BFGS update: positive semi-definite, from zero only; and through the pygmo algorithm's option.
+        problem = dataclasses.replace(hs71(), hessian=None)
+        r = lunopt.minimise(problem, [1.0, 5.0, 5.0, 1.0], method="quasi-newton", quasi_newton_update="bfgs")
+        self.assertTrue(r.converged, r.stop)
+        self.assertAlmostEqual(r.f, 17.0140173, delta=1e-6)
+        self.assertGreater(r.updates, 0)
+        for wrong in ({"quasi_newton_update": "dfp"}, {"quasi_newton_update": "bfgs", "quasi_newton_start": "differences"}):
+            with self.assertRaises(ValueError):
+                lunopt.minimise(problem, [1.0, 5.0, 5.0, 1.0], method="quasi-newton", **wrong)
+        self.assertIn("quasi-Newton update: bfgs", lunopt.algorithm.sqp(quasi_newton_update="bfgs").get_extra_info())
+        with self.assertRaises(ValueError):
+            lunopt.algorithm.sqp(quasi_newton_update="dfp")
+
 
 class DifferencesTest(unittest.TestCase):
     def test_hs71_on_each_pattern(self):
@@ -441,6 +455,32 @@ class FunctionsTest(unittest.TestCase):
         self.assertFalse(r.met)
         self.assertTrue(lunopt.minimise(hs71(), [1.0, 5.0, 5.0, 1.0], max_seconds=60.0).converged)
 
+    def test_gradients_at_accepted_points_alone(self):
+        # Hock and Schittkowski's problem 6 (min ( 1 - x0 )^2 subject to 10 ( x1 - x0^2 ) = 0, from ( -1.2, 1 )), whose
+        # line search refuses trial points: those take the objective's value alone, the gradient comes at the start and
+        # at each point accepted.
+        calls = {"objective": 0, "gradient": 0}
+
+        def objective(x):
+            calls["objective"] += 1
+            return (1.0 - x[0]) ** 2
+
+        def gradient(x):
+            calls["gradient"] += 1
+            return np.array([-2.0 * (1.0 - x[0]), 0.0])
+
+        problem = lunopt.Problem(
+            objective=objective,
+            gradient=gradient,
+            constraints=lambda x: np.array([10.0 * (x[1] - x[0] ** 2)]),
+            jacobian=lambda x: np.array([[-20.0 * x[0], 10.0]]),
+            hessian=lambda x, s, y: np.array([[2.0 * s - 20.0 * y[0], 0.0], [0.0, 0.0]]),
+        )
+        r = lunopt.minimise(problem, [-1.2, 1.0])
+        self.assertTrue(r.converged, r.stop)
+        self.assertGreater(r.evaluations, r.iterations + 1)  # trial points refused
+        self.assertLessEqual(calls["gradient"], r.iterations + 2)  # the start (its scale, its point) and the accepted
+        self.assertGreaterEqual(calls["objective"], r.evaluations)
 
 
 class ReadmeExamplesTest(unittest.TestCase):

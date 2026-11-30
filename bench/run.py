@@ -191,9 +191,10 @@ def main():
     parser.add_argument("--max-size", type=int, default=10_000, help="n + m at most (larger: skipped)")
     parser.add_argument("--cores", type=int, default=CORES)
     parser.add_argument("--hessian", default="exact",
-                        choices=["exact", "differences", "derived", "updates", "updates-differences"],
+                        choices=["exact", "differences", "derived", "updates", "updates-differences", "updates-bfgs"],
                         help="LUNOPT's Hessian: CUTEst's, or by differences on CUTEst's pattern or the derived one, or "
-                             "by quasi-Newton updates from zero or from differences on the derived pattern")
+                             "by quasi-Newton updates from zero or from differences on the derived pattern, or by "
+                             "the damped BFGS update of the Lagrangian's (positive semi-definite)")
     parser.add_argument("--forward", action="store_true", help="the differences forward (one gradient a group)")
     parser.add_argument("--factor", choices=["auto", "supernodal", "simplicial"], default="auto",
                         help="LUNOPT's KKT factor: its own supernodal one, Eigen's SimplicialLDLT, or by size (auto)")

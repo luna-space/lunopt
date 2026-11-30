@@ -8,13 +8,14 @@
 //
 //   lunopt_cutest --problem DIR --solver lunopt|ipopt|none|OTHER --record FILE [--max-iterations 3000]
 //                 [--max-seconds 300] [--tolerance 1e-8] [--ipopt LIBRARY] [--point yes] [--log yes]
-//                 [--hessian exact|differences|derived|updates|updates-differences] [--central yes|no]
+//                 [--hessian exact|differences|derived|updates|updates-differences|updates-bfgs] [--central yes|no]
 //                 [--options NAME=VALUE,...] [--start FILE] [--fallback no] [--factor auto|supernodal|simplicial]
 //                 [--threads N]
 //
 // --hessian: LUNOPT's Hessian CUTEst's (exact), or by differences of the gradient (differences.hpp) on CUTEst's
 // pattern (differences) or on the one the first derivatives' structure gives (derived), or by quasi-Newton updates of
-// each function's (quasi_newton.hpp) from zero (updates) or from differences on the derived pattern. --solver OTHER and
+// each function's (quasi_newton.hpp) from zero (updates) or from differences on the derived pattern, or by the damped
+// BFGS update of the Lagrangian's (updates-bfgs: positive definite, dense). --solver OTHER and
 // --options NAME=VALUE,...: a solver added from outside this repository, with its own settings by name (extra.hpp;
 // none in this repository's build). --start FILE: the start x (CUTEst's n unknowns, numbers separated by white space:
 // another solver's answer, from a record's "x" with --point yes) in place of CUTEst's. none: the sizes alone.
@@ -231,7 +232,7 @@ std::optional< Arguments > parse( int argc, char** argv )
         a.solver == "lunopt" || a.solver == "ipopt" || a.solver == "none" || ( others && !a.solver.empty() );
     if ( a.problem.empty() || a.record.empty() || !known ||
          ( a.hessian != "exact" && a.hessian != "differences" && a.hessian != "derived" && a.hessian != "updates" &&
-           a.hessian != "updates-differences" ) ||
+           a.hessian != "updates-differences" && a.hessian != "updates-bfgs" ) ||
          argc % 2 == 0 )
     {
         return std::nullopt;
@@ -466,6 +467,8 @@ int main( int argc, char** argv )
             auto updates = lunopt::with_hessian_by_updates(
                 std::move( problem ),
                 { .start = from_differences ? lunopt::QuasiNewtonStart::Differences : lunopt::QuasiNewtonStart::Zero,
+                  .update = args->hessian == "updates-bfgs" ? lunopt::QuasiNewtonUpdate::DampedBfgs
+                                                            : lunopt::QuasiNewtonUpdate::SymmetricRankOne,
                   .differences = lunopt::DifferenceOptions{ .central = args->central } },
                 first, counts );
             if ( !updates )

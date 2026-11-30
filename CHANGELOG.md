@@ -5,6 +5,29 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
+## 0.19.0 (2026-11-30)
+
+A positive definite quasi-Newton Hessian, and trial points that cost no gradient. The default solves unchanged: T0
+113, T1 665, T1c 37.7.
+
+- **The damped BFGS update** (Q4) (`QuasiNewtonUpdate::DampedBfgs` in `quasi_newton.hpp`; Python's `minimise(
+  method="quasi-newton", quasi_newton_update="bfgs" )`, the pygmo algorithm's `quasi_newton_update`, the benchmarks'
+  `--hessian updates-bfgs`): the whole Lagrangian's Hessian as one dense matrix, by the BFGS formula with Powell's
+  damping on the change of the Lagrangian's gradient, in the unknowns' scales, from Shanno and Phua's scaled identity:
+  positive definite, so that the inertia correction never shifts it, at one gradient an iteration. For problems of up to
+  `dense_limit` (1000, the dense block's factor costing their cube) unknowns whose Hessian, exact or by differences, is
+  so indefinite that the shifts make the steps short. On a 150-day low-thrust transfer of 254 unknowns through pygmo,
+  whose gradient costs three times its values (with the engine off in eclipses, its Hessian by differences had needed
+  shifts of 10^4 to 10^8 and was still infeasible after 30 minutes): no shift at any iteration, and IPOPT's
+  limited-memory BFGS answer to ten digits in 447 iterations (IPOPT 135). On small shooting problems the symmetric
+  rank-one updates (Q1) stay the better (a third to two thirds of the propagations). T1c with it: 6.0 of 44, its
+  problems of up to 270 unknowns; the larger ones (1000 to 6000 unknowns) are beyond it, 18 s an iteration at 1000.
+- **The objective's value alone** (section 1): a problem may give `SparseProblem::objective_value`, f without its
+  gradient; the trial points of the line search, its corrections and projections then take it, and the gradient comes
+  with the Jacobian at the points accepted. Python's problems always do (their `objective` and `gradient` are separate
+  functions), and so pygmo's, whose gradient is one call for the objective and every constraint: on that transfer a
+  refused trial point had cost a whole gradient, 320 of 786. Every answer the same to the bit.
+
 ## 0.18.1 (2026-11-29)
 
 - **The feasibility search's report** (19): its iterations gave 0 as their violation (the search has no constraints

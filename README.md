@@ -17,7 +17,9 @@ problems of up to about 10^4 unknowns; larger ones solve too, without that tunin
   that a Hessian costs one gradient and Jacobian a group (`lunopt/differences.hpp`).
 - A quasi-Newton Hessian for problems whose evaluations are dear (propagations: single and
   multiple shooting): each function's Hessian kept by symmetric rank-one updates of its own
-  gradient's changes, at no evaluation beyond the iterations' (`lunopt/quasi_newton.hpp`).
+  gradient's changes, at no evaluation beyond the iterations' (`lunopt/quasi_newton.hpp`);
+  or, positive definite for problems of hundreds of unknowns whose Hessian is too indefinite,
+  the whole Lagrangian's by damped BFGS updates.
 - An optimum's parametric sensitivity: the derivatives of the answer, its multipliers and its
   objective (to second order) with respect to the problem's parameters, by the KKT system on
   the active set, with the range over which the active set holds and one-sided derivatives at
@@ -70,12 +72,13 @@ problem = lunopt.Problem(
 r = lunopt.minimise(problem, [2.0, 0.3], progress=True)     # r.x = ( 1, 1 ), r.multipliers = ( -2 ), r.converged
 ```
 
-Constraints have ranges (`constraint_lower`, `constraint_upper`; equal bounds make an equation); without a Hessian
-the solver takes it by differences of the gradient (`method="differences"`, on the problem's `hessian_pattern` or the
-one its derivatives' structure gives), by quasi-Newton updates where an evaluation is dear (`method="quasi-newton"`), or,
-for small problems, a damped BFGS matrix (`method="bfgs"`); a function may raise
-`lunopt.PointRefused` where it cannot evaluate a point, and the solver takes a shorter step; `lunopt.diagnose( problem,
-r )` says why a solve ended where it did. An optimum's sensitivity to the problem's parameters q:
+Constraints have ranges (`constraint_lower`, `constraint_upper`; equal bounds make an equation); without a Hessian the
+solver takes it by differences of the gradient (`method="differences"`, on the problem's `hessian_pattern` or the one
+its derivatives' structure gives), by quasi-Newton updates where an evaluation is dear (`method="quasi-newton"`,
+rank-one or, with `quasi_newton_update="bfgs"`, damped BFGS), or, for small problems, a damped BFGS matrix
+(`method="bfgs"`); a function may raise `lunopt.PointRefused` where it cannot evaluate a point, and the solver takes a
+shorter step; `lunopt.diagnose( problem, r )` says why a solve ended where it did. An optimum's sensitivity to the
+problem's parameters q:
 
 ```python
 def problem_at(q):                      # the problem made at q (here x0 x1 = q[0]): anything of it may depend on q

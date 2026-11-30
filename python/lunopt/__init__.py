@@ -66,6 +66,7 @@ __all__ = [
 
 METHODS = ("auto", "exact", "differences", "quasi-newton", "bfgs")
 STARTS = ("zero", "differences")
+UPDATES = ("sr1", "bfgs")
 
 
 class PointRefused(Exception):
@@ -269,6 +270,9 @@ class _Form:
         gradient = _values(self.problem.gradient(x), self.n, "gradient( x )")
         return f, np.concatenate([gradient, np.zeros(self.ns)])
 
+    def objective_value(self, z):
+        return float(self.problem.objective(self.x(z)))
+
     def values(self, z):
         if not self.m:
             return np.zeros(0)
@@ -357,6 +361,7 @@ def minimise(
     factor: str = "auto",
     central: bool = True,
     quasi_newton_start: str = "zero",
+    quasi_newton_update: str = "sr1",
     progress: bool | Callable[[Iteration], None] | None = None,
 ) -> Result:
     """Solves the problem from x0.
@@ -364,8 +369,8 @@ def minimise(
     method: "exact" (the sparse SQP on the problem's Hessian), "differences" (the sparse SQP on the Hessian by
         differences of the gradient, a gradient and a Jacobian a group of unknowns: `hessian_pattern`), "quasi-newton"
         (the sparse SQP on a Hessian kept by symmetric rank-one updates of each function's own, from its gradient's
-        changes: no evaluation beyond the iterations' own, for functions whose evaluations are dear such as
-        propagations), "bfgs" (the dense SQP with a damped BFGS matrix, for small problems) or "auto" (exact where the
+        changes, or by damped BFGS updates of the whole Lagrangian's: `quasi_newton_update`; no evaluation beyond the
+        iterations' own, for functions whose evaluations are dear such as propagations), "bfgs" (the dense SQP with a damped BFGS matrix, for small problems) or "auto" (exact where the
         problem has a Hessian, else differences).
     max_iterations, optimality (the relative stationarity of the convergence test), step_tolerance (a step this small
         in the unknowns' scales is no step), objective_scale (0: | f | at the start), scale_large_starts (the sparse
@@ -378,7 +383,11 @@ def minimise(
         and solves on this many threads (0: the machine's; the answer is the same for any number). factor: the KKT
         system's factor, "supernodal" (LUNOPT's), "simplicial" (Eigen's) or "auto" (the former for systems of at least
         20 000 rows, the latter below). central: the differences central (two gradients a group, about
-        1e-11 of the entries; False: forward, one a group, about 1e-8). quasi_newton_start: the quasi-Newton's first
+        1e-11 of the entries; False: forward, one a group, about 1e-8). quasi_newton_update: the quasi-Newton's update,
+        "sr1" (each function's own curvature by symmetric rank-one updates; the solver corrects the inertia of the
+        whole) or "bfgs" (the whole Lagrangian's by damped BFGS updates, one dense matrix: positive definite, no inertia
+        shift, for problems of up to 1000 unknowns whose Hessian is so indefinite that the shifts make the steps short;
+        started at zero only). quasi_newton_start: the quasi-Newton's first
         Hessian, "zero" or "differences" (every function's by one round of differences at x0, on `hessian_pattern`).
     progress: True prints the sparse SQP's log as it solves; a function is called with each `Iteration`.
 
@@ -392,6 +401,10 @@ def minimise(
         raise ValueError("lunopt: the method exact needs the problem's hessian")
     if quasi_newton_start not in STARTS:
         raise ValueError(f"lunopt: the quasi-Newton's start is one of {STARTS}")
+    if quasi_newton_update not in UPDATES:
+        raise ValueError(f"lunopt: the quasi-Newton's update is one of {UPDATES}")
+    if quasi_newton_update == "bfgs" and quasi_newton_start != "zero":
+        raise ValueError("lunopt: the quasi-Newton's BFGS update starts at zero only")
     form = _Form(problem, x0)
     options = _options(
         max_iterations=max_iterations,
@@ -426,6 +439,8 @@ def minimise(
             _reporter(progress),
             central=central,
             quasi_newton=quasi_newton,
+            quasi_newton_update=quasi_newton_update,
+            objective_value=_refusing(form.objective_value),
             **differences,
         )
     x = np.array(raw.z[: form.n])

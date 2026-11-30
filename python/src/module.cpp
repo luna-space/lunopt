@@ -6,7 +6,8 @@
 // arrays and scipy.sparse matrices, ranges of constraints and the rest; this module takes the solvers' own forms, every
 // size and index checked:
 //
-//   objective( z ) -> ( f, gradient )
+//   objective( z ) -> ( f, gradient ); objective_value( z ) -> f (optional: the trial points' objective, its gradient
+//     then only at the points accepted)
 //   values( z ) -> g
 //   derivatives( z ) -> ( g, rows, columns, entries ): g and its Jacobian's entries (m x n)
 //   hessian( z, sigma, y ) -> ( rows, columns, entries ): the Lagrangian's Hessian (5), its lower triangle read; or
@@ -361,17 +362,59 @@ lunopt::QuasiNewtonStart start_of( const std::string& name )
     throw nb::value_error( R"(lunopt: the quasi-Newton's start is "zero" or "differences")" );
 }
 
+// The quasi-Newton's update by its name.
+lunopt::QuasiNewtonUpdate update_of( const std::string& name )
+{
+    if ( name == "sr1" )
+    {
+        return lunopt::QuasiNewtonUpdate::SymmetricRankOne;
+    }
+    if ( name == "bfgs" )
+    {
+        return lunopt::QuasiNewtonUpdate::DampedBfgs;
+    }
+    throw nb::value_error( R"(lunopt: the quasi-Newton's update is "sr1" or "bfgs")" );
+}
+
+// The objective's value alone (SparseProblem::objective_value).
+// NOLINTNEXTLINE(performance-unnecessary-value-param): the function is kept by the closure
+[[nodiscard]] lunopt::SparseObjectiveValue objective_value_of( nb::callable f, const SharedFailure& failure )
+{
+    return [f = std::move( f ), failure]( const Eigen::VectorXd& z )
+    {
+        return guarded< double >(
+            *failure,
+            [&]() -> std::optional< double >
+            {
+                const nb::object out = f( z );
+                if ( out.is_none() )
+                {
+                    return std::nullopt;
+                }
+                double value = 0.0;
+                if ( !nb::try_cast( out, value ) )
+                {
+                    throw std::invalid_argument( "lunopt: objective_value( z ) returns a float" );
+                }
+                return value;
+            } );
+    };
+}
+
 // The sparse SQP; its Hessian the problem's, or by differences on a pattern given, or on the one the derivatives'
 // structure gives (D3, the objective's curvature on its diagonal, checked: D4), or (`quasi_newton`: its start) by
-// quasi-Newton updates (quasi_newton.hpp), started by differences on that pattern. Returns ( the result, the
-// differences' groups at the start, whether the check widened the pattern, the updates made, those skipped ).
+// quasi-Newton updates (quasi_newton.hpp), started by differences on that pattern, symmetric rank-one or damped BFGS
+// (`quasi_newton_update`). Returns ( the result, the differences' groups at the start, whether the check widened the
+// pattern, the updates made, those skipped ).
 nb::tuple minimise_sparse(
     std::vector< lunopt::Variable > variables, std::vector< lunopt::Constraint > constraints, nb::callable objective,
     nb::callable values, nb::callable derivatives, std::optional< nb::callable > hessian, const Eigen::VectorXd& z,
     lunopt::SqpOptions options, const std::optional< nb::callable >& progress,
     const std::optional< nb::tuple >& pattern, const std::optional< nb::tuple >& structure, bool central,
-    const std::optional< std::string >& quasi_newton )
+    const std::optional< std::string >& quasi_newton, const std::string& quasi_newton_update,
+    const std::optional< nb::callable >& objective_value )
 {
+    const lunopt::QuasiNewtonUpdate update = update_of( quasi_newton_update );
     check_start( z, variables.size() );
     const auto updates_from = quasi_newton ? std::optional{ start_of( *quasi_newton ) } : std::nullopt;
     if ( !hessian && !pattern && !structure && updates_from != lunopt::QuasiNewtonStart::Zero )
@@ -384,6 +427,10 @@ nb::tuple minimise_sparse(
     lunopt::SparseProblem p = sparse_problem(
         std::move( variables ), std::move( constraints ), std::move( objective ), std::move( values ),
         std::move( derivatives ), std::move( hessian ), failure );
+    if ( objective_value )
+    {
+        p.objective_value = objective_value_of( *objective_value, failure );
+    }
     Eigen::Index groups = 0;
     const auto widened = std::make_shared< bool >( false );
     const auto counts = std::make_shared< lunopt::QuasiNewtonCounts >();
@@ -406,6 +453,7 @@ nb::tuple minimise_sparse(
         auto updates = lunopt::with_hessian_by_updates(
             std::move( p ),
             lunopt::QuasiNewtonOptions{ .start = *updates_from,
+                                        .update = update,
                                         .differences = lunopt::DifferenceOptions{ .central = central } },
             first, counts );
         if ( !updates )
@@ -748,7 +796,8 @@ NB_MODULE( _lunopt, m )
     m.def(
         "minimise_sparse", &minimise_sparse, "variables"_a, "constraints"_a, "objective"_a, "values"_a, "derivatives"_a,
         "hessian"_a.none(), "z"_a, "options"_a, "progress"_a = nb::none(), "pattern"_a = nb::none(),
-        "structure"_a = nb::none(), "central"_a = true, "quasi_newton"_a = nb::none(),
+        "structure"_a = nb::none(), "central"_a = true, "quasi_newton"_a = nb::none(), "quasi_newton_update"_a = "sr1",
+        "objective_value"_a = nb::none(),
         "The sparse SQP (lunopt::minimise_sparse) on Python's functions, its Hessian the problem's, by differences on "
         "a "
         "pattern or the derivatives' structure, or by quasi-Newton updates (this module's docstring): ( result, "
