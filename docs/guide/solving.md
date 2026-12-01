@@ -83,7 +83,10 @@ groups. The [reference](reference.md#the-result) has every field.
 
 - `iter`, `objective`: the iteration and the objective at its point;
 - `infeasible`: the largest constraint violation over its tolerance (1 or less: every constraint met);
-- `stationary`: the convergence test's relative stationarity;
+- `stationary`: how far the point is from the convergence test's stationarity, relative to the gradient's size: the
+  larger of the stationarity and the complementarity in the same units, at most `optimality` where the test holds but
+  for the constraints. Where the optimum's gradient is zero (an unconstrained minimum), a measure relative to it cannot
+  fall, and the solve converges by its short steps instead;
 - `step`, `alpha`: the step's largest component in the unknowns' scales, and the share of it the line search took (0:
   the last row); the letter after `alpha` says how the filter line search accepted it, `f` for the objective, `h` for
   the violation;

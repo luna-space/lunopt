@@ -77,15 +77,16 @@ print(
 
 ```
  iter        objective  infeasible  stationary      step     alpha  regularised  H  evals     time
-    0   9.00000000e+00    1.00e+09    0.00e+00  1.10e+00  1.0000 h     2.22e-01  *      2    0.00 s
-   10   7.79533203e-03    1.78e-07    0.00e+00  6.05e-03  1.0000 f     0.00e+00  *     14    0.00 s
-   20   1.94006314e-09    0.00e+00    0.00e+00  2.02e-06  1.0000 f     0.00e+00  *     28    0.00 s
-   27   1.26211134e-16    1.78e-07    0.00e+00  0.00e+00  0.0000       0.00e+00        34    0.01 s
+    0   9.00000000e+00    1.00e+09    5.50e+00  1.10e+00  1.0000 h     2.22e-01  *      2    0.00 s
+   10   7.79533203e-03    1.78e-07    5.77e+00  6.05e-03  1.0000 f     0.00e+00  *     14    0.00 s
+   20   1.94006314e-09    0.00e+00    4.29e+00  2.02e-06  1.0000 f     0.00e+00  *     28    0.00 s
+   27   1.26211134e-16    1.78e-07    4.37e+00  0.00e+00  0.0000       0.00e+00        34    0.01 s
 quasi-newton (lbfgs): f = 1.262e-16 at [1. 1. 1. 1. 1. 1. 1. 1. 1. 1.] in 27 iterations, 29 gradients
 ```
 
-(The stationarity column reads 0 here because every unknown is bounded on both sides: the convergence test then
-measures each component's balance as its complementarity with the bound it points at, not as stationarity.)
+(The stationarity column stays near 5 here: Rosenbrock's minimum is unconstrained, its gradient zero, and a measure
+relative to the gradient's size cannot fall there. The solve converges by its short steps, which the convergence test
+also accepts.)
 
 ## The algorithm's options
 

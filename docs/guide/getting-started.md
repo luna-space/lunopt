@@ -65,9 +65,9 @@ It prints
 ```
  iter        objective  infeasible  stationary      step     alpha  regularised  H  evals     time
     0   2.50000000e+00    5.00e+09    1.08e+00  3.61e-01  1.0000 h     1.20e+00  *      2    0.00 s
-    1   1.42746914e+00    1.50e+09    1.59e-01  3.88e-01  1.0000 h     1.20e-01  *      4    0.00 s
+    1   1.42746914e+00    1.50e+09    1.96e-01  3.88e-01  1.0000 h     1.20e-01  *      4    0.00 s
     2   1.66291096e+00    2.04e+08    5.69e-01  2.70e-01  1.0000 h     1.20e-02  *      6    0.00 s
-    3   1.52553896e+00    2.22e+07    1.07e-02  1.31e-02  1.0000 h     1.20e-03  *      7    0.00 s
+    3   1.52553896e+00    2.22e+07    1.17e-02  1.31e-02  1.0000 h     1.20e-03  *      7    0.00 s
     4   1.52761423e+00    2.03e+06    8.03e-04  3.97e-04  1.0000 h     1.20e-04  *      8    0.00 s
     5   1.52786373e+00    2.55e+03    2.01e-07  9.93e-08  1.0000 h     0.00e+00         9    0.00 s
     6   1.52786405e+00    1.75e-04    8.10e-15  0.00e+00  0.0000       0.00e+00         9    0.00 s
@@ -117,10 +117,10 @@ The answer is ( 1, 2 ) / √5 = ( 0.447214, 0.894427 ), at f = ( √5 − 1 )² 
   `−y δ`. Here y = √5 − 1 = 1.236068: a circle of radius² 1 + δ brings the point nearer to ( 1, 2 ), and f* falls by
   1.236 δ. ([Sensitivity](sensitivity.md) computes such derivatives for any parameter.)
 - **The log** has one line an iteration. `infeasible` is the largest constraint violation divided by its tolerance
-  (1 or less: met); `stationary` the relative stationarity of the convergence test; `step` the step's largest
-  component in the unknowns' scales, `alpha` the share of it taken and the letter what the line search judged it by
-  (`f` the objective, `h` the violation). `regularised` is the regularisation of the step's linear system (a trust
-  region early on), `H` marks a Hessian evaluated anew, `evals` counts evaluations of the functions. Every column is
-  described in the [reference](reference.md#the-log).
+  (1 or less: met); `stationary` how far the point is from the convergence test's stationarity (at most `optimality`
+  where it holds); `step` the step's largest component in the unknowns' scales, `alpha` the share of it taken and the
+  letter what the line search judged it by (`f` the objective, `h` the violation). `regularised` is the
+  regularisation of the step's linear system (a trust region early on), `H` marks a Hessian evaluated anew, `evals`
+  counts evaluations of the functions. Every column is described in the [reference](reference.md#the-log).
 
 Next: [describing a problem](problems.md) in full, with derivatives written by hand.

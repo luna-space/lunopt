@@ -7,6 +7,22 @@ solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
 ## Unreleased
 
+- **Infeasible problems end as infeasible** (16): a futile cycle is one where the iterations stall again at a
+  violation no lower than the last restoration left them (they gave back what it gained, as an infeasible problem's
+  iterations do, trading the violation for the objective), and the restoration ends no more than a tenth below the last
+  one's violation, nor a tenfold below the stall's. At the second futile cycle in a row the solve stops `Infeasible`,
+  at the restoration's answer. On x₀ + x₁ = 3 and x₀ x₁ = 4 (no real solution) the restorations and the iterations
+  cycled five times, and the solve ended `Stalled` after 281 iterations at ( 1.76, 1.76 ); it now ends `Infeasible`
+  after 53 at ( 1.95, 2.05 ) (IPOPT: ( 2, 2 )).
+- **The feasibility search** (19) ends without a feasible point where five accepted iterations in a row lower its
+  objective by less than 10⁻¹⁰ of it: at a stationary point of its least squares that did not meet the constraints it
+  spent its whole budget (at least 100 iterations) on steps below its objective's rounding. With the futile cycle, T0,
+  T1 and T1c solve the same problems (113, 665, 37.7), T0's in the same iterations; T1's failures end with the same answers in fewer iterations: the 16 stalled
+  ones in 25 872 for 36 013, FLOSP2TH (infeasible) in 337 for 3152, FREURONE in 75 for 3031.
+- **The log's `stationary` column**: the larger of the convergence test's (17) stationarity and its complementarity,
+  the latter in the former's units, so that it reads at most `optimality` where the test holds but for the
+  constraints. It read 0 throughout on a problem whose every unknown has two finite bounds, where the test counts every
+  residual in the complementarity. The result's `stationarity` is the test's stationarity, as before.
 - **The guide** ([docs/guide](docs/guide/README.md)): installing, describing a problem, choosing the Hessian, solving
   (options, results, the log, why a solve stopped), optimal control, diagnosis, sensitivity, pygmo, and a reference of
   every option and result field. Its code is eleven programs in [examples/](examples), in C++ and Python, which the

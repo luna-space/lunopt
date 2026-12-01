@@ -686,6 +686,78 @@ TEST_CASE( "The sparse SQP's feasibility restoration (16)", "[problem][sqp][spar
     CHECK( infeasible->history.size() == restoring.size() );
 }
 
+TEST_CASE( "Infeasible problems: a restoration cycle (16), the search's flat steps (19)", "[problem][sqp][sparse]" )
+{
+    // x0 + x1 = 3 and x0 x1 = b, the objective x . x. With b = 4 and no bounds there is no real solution: the least
+    // violation (the l1 norm, its row factors 1 here) is at ( 2, 2 ), where x0 x1 = 4 and x0 + x1 - 3 = 1 (IPOPT's
+    // answer). Until 0.21.0 the restorations took the violation from 1.42 to 1.0 and the main iterations took it back,
+    // five times, the feasibility search then spent 190 iterations on steps of 5e-15, and the solve ended stalled after
+    // 281 iterations at ( 1.76, 1.76 ). Now the second futile cycle in a row ends it, at the third restoration's
+    // answer.
+    const auto two = []( double b, double lower, double upper )
+    {
+        return pr::sparse_by_ad(
+            { { .name = "x0", .lower = lower, .upper = upper }, { .name = "x1", .lower = lower, .upper = upper } },
+            { { .name = "sum", .target = 3.0, .tolerance = 1e-8 },
+              { .name = "product", .target = b, .tolerance = 1e-8 } },
+            []( const auto& x )
+            {
+                using T = std::remove_cvref_t< decltype( x[0] ) >;
+                return std::vector< T >{ x[0] + x[1], x[0] * x[1] };
+            },
+            []( const auto& x ) { return ( x[0] * x[0] ) + ( x[1] * x[1] ); } );
+    };
+    const auto no_solution = pr::minimise_sparse( two( 4.0, -inf, inf ), vec( { 1.0, 0.5 } ) );
+    REQUIRE( no_solution );
+    std::println(
+        "infeasible: no real solution: {} after {} iterations ({} restoring, {} searching), x = ( {:.4f}, {:.4f} )",
+        pr::stop_name( no_solution->stop ), no_solution->iterations, no_solution->counters.restoration_iterations,
+        no_solution->counters.fallback_iterations, no_solution->z[0], no_solution->z[1] );
+    CHECK( no_solution->stop == pr::SqpStop::Infeasible );
+    CHECK( !no_solution->met );
+    CHECK( no_solution->iterations < 100 );
+    CHECK( no_solution->counters.fallback_iterations < 30 ); // the search ended by its flat steps
+    CHECK( no_solution->counters.restorations == 3 );
+    CHECK( std::abs( no_solution->residual[0] - 1.0 ) < 0.05 );
+    CHECK( std::abs( no_solution->residual[1] ) < 0.05 );
+
+    // With b = 0.5 within [ 0, 1 ]^2 the first step reaches the corner ( 1, 1 ), and from it the iterations stay on the
+    // diagonal: the restorations end near x0 x1 = 0.5 there, ( 0.7071, 0.7071 ), the least violation along it (with the
+    // start's row factors 1 and 2) and a saddle of it in the plane (( 1, 0.5 ) is lower): the second converges there
+    // without meeting the constraints, infeasible.
+    const auto boxed = pr::minimise_sparse( two( 0.5, 0.0, 1.0 ), vec( { 0.5, 0.5 } ) );
+    REQUIRE( boxed );
+    std::println(
+        "infeasible: within bounds: {} after {} iterations, x = ( {:.6f}, {:.6f} )", pr::stop_name( boxed->stop ),
+        boxed->iterations, boxed->z[0], boxed->z[1] );
+    CHECK( boxed->stop == pr::SqpStop::Infeasible );
+    CHECK( boxed->iterations < 20 );
+    CHECK( std::abs( boxed->z[0] - std::sqrt( 0.5 ) ) < 1e-2 );
+    CHECK( std::abs( boxed->z[0] - boxed->z[1] ) < 1e-9 ); // on the diagonal
+}
+
+TEST_CASE( "The log's stationarity counts the complementarity (section 9)", "[problem][sqp][sparse]" )
+{
+    // min ( x0 - 2 )^2 + ( x1 - 2 )^2 within [ 0, 1 ]^2: every residual points at a finite bound, so (17) counts each
+    // in the complementarity, and the log's column read 0 throughout (until 0.21.0). At the start ( 0.5, 0.5 ) the
+    // gradient is ( -3, -3 ) and each unknown is 0.5 from its upper bound: 1.5 over the gradient's size, 0.5.
+    const pr::SparseProblem p = pr::sparse_by_ad(
+        { { .name = "x0", .lower = 0.0, .upper = 1.0 }, { .name = "x1", .lower = 0.0, .upper = 1.0 } }, {},
+        []( const auto& x )
+        {
+            using T = std::remove_cvref_t< decltype( x[0] ) >;
+            return std::vector< T >{};
+        },
+        []( const auto& x ) { return ( ( x[0] - 2.0 ) * ( x[0] - 2.0 ) ) + ( ( x[1] - 2.0 ) * ( x[1] - 2.0 ) ); } );
+    const auto r = pr::minimise_sparse( p, vec( { 0.5, 0.5 } ) );
+    REQUIRE( r );
+    CHECK( r->converged );
+    REQUIRE( r->history.size() >= 2 );
+    CHECK( std::abs( r->history.front().stationarity - 0.5 ) < 1e-12 );
+    CHECK( r->history.back().stationarity <= 1e-6 );
+    CHECK( std::abs( r->z[0] - 1.0 ) < 1e-6 );
+}
+
 TEST_CASE( "The sparse SQP's filter (12), (13)", "[problem][sqp][sparse]" )
 {
     namespace impl = pr::detail::sparse_sqp_impl;

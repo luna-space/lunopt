@@ -117,7 +117,7 @@ One line an iteration (`sqp_line`, Python's `str( iteration )`), after `sqp_head
 | `iter` | `iteration` | the iteration |
 | `objective` | `objective` | f at the iteration's point |
 | `infeasible` | `infeasibility` | the largest constraint violation over its tolerance: 1 or less is met |
-| `stationary` | `stationarity` | the convergence test's relative stationarity (0 where every unknown's bounds are finite: then measured as complementarity) |
+| `stationary` | `stationarity` | the larger of the convergence test's relative stationarity and its complementarity in the same units: at most `optimality` where the test holds but for the constraints |
 | `step` | `step` | the step's largest component, in the unknowns' scales |
 | `alpha` | `alpha` | the share of the step taken (0: the last line, converged or stopped), then `f` or `h`: the filter took it for the objective or for the violation |
 | `regularised` | `regularisation` | the step's regularisation, the inertia correction's or the trust region's |

@@ -1777,6 +1777,10 @@ struct Progress
                                          // initialisers may omit it
     double stall_stationarity{ 0.0 };
     bool moved{ false };
+    // The violation where the last restoration (16) that succeeded left the iterations, and the futile cycles in a row
+    // since (futile).
+    double restored{ std::numeric_limits< double >::infinity() };
+    int futile{ 0 };
     // Whether a step has left its linearised constraints unmet (the KKT system's second block's regularisation then
     // scaled to the multipliers from the next iteration on: Kkt::delta_c_for).
     bool unmet_steps{ false };
@@ -1795,6 +1799,7 @@ struct Outcome
     double delta{ 0.0 };
     double length{ 0.0 };
     bool hessian{ false };
+    double logged{ 0.0 }; // the log's stationarity at the point the step leaves (logged_stationarity)
 };
 // NOLINTEND(readability-redundant-member-init)
 
@@ -1918,6 +1923,21 @@ constexpr double complementarity_floor = 1e-9;
            o.held <= std::max( size, complementarity_floor );
 }
 
+// The log's stationarity (docs/algorithm.md section 9): the larger of the stationarity (17) and the complementarity,
+// the latter in the former's units (over the gradient's size, or over the floor (17) allows where that is larger), so
+// that a row reads at most `optimality` where (17) holds but for the constraints. The stationarity alone read 0
+// throughout on a problem whose every unknown has two finite bounds, where (17) counts every residual in the
+// complementarity.
+[[nodiscard]] inline double logged_stationarity( const Optimality& o, const Point& at, double optimality )
+{
+    const double size = at.grad.size() > 0 ? at.grad.cwiseAbs().maxCoeff() : 0.0;
+    const double off = optimality > 0.0 ? complementarity_floor * std::min( 1.0, std::fabs( at.f ) ) / optimality : 0.0;
+    const double on = optimality > 0.0 ? complementarity_floor / optimality : 0.0;
+    return std::max(
+        { o.stationarity, o.complementarity / std::max( { size, off, 1e-12 } ),
+          o.held / std::max( { size, on, 1e-12 } ) } );
+}
+
 [[nodiscard]] inline double interior_floor( int attempt, bool met, double proximal, bool floored ) noexcept
 {
     return floored && attempt > 0 && !met ? proximal : 0.0;
@@ -1949,6 +1969,7 @@ constexpr double complementarity_floor = 1e-9;
         {
             const Optimality optimality = optimality_at( at, s, step.lambda );
             out.stationarity = optimality.stationarity;
+            outcome.logged = logged_stationarity( optimality, at, options.optimality );
             g.unmet_steps = g.unmet_steps || leaves_unmet( at, step, context.scaling );
             out.multipliers = step.lambda;
             // A short step is convergence (17) only where nothing but the inertia correction shortened it: the trust
@@ -2092,7 +2113,9 @@ struct Report
     std::chrono::steady_clock::time_point start;
     Clock::time_point deadline{ Clock::time_point::max() }; // the solve's (max_seconds)
 
-    void operator()( const Point& at, const Outcome* step, SqpResult& out ) const
+    // `logged`: the log's stationarity of a row without a step (else the step's own; else the result's).
+    void operator()(
+        const Point& at, const Outcome* step, SqpResult& out, std::optional< double > logged = std::nullopt ) const
     {
         const bool taken = step != nullptr && step->accepted.has_value();
         const SqpIteration it{
@@ -2100,7 +2123,7 @@ struct Report
             .objective = at.f * s.objective,
             .infeasibility =
                 at.g.size() > 0 ? ( at.g - s.target ).cwiseAbs().cwiseQuotient( s.tolerance ).maxCoeff() : 0.0,
-            .stationarity = out.stationarity,
+            .stationarity = step != nullptr ? step->logged : logged.value_or( out.stationarity ),
             .step = taken ? step->length : 0.0,
             .alpha = taken ? step->accepted->alpha : 0.0,
             .regularisation = step != nullptr ? step->delta : 0.0,
@@ -2145,7 +2168,16 @@ struct Inner
     bool restorable{ true };
     std::function< bool( const Eigen::VectorXd& ) > enough{};
     double theta_max{ std::numeric_limits< double >::infinity() };
+    // The feasibility search's (19): its iterations end, stalled, where this many accepted in a row lower its objective
+    // by less than flat_fall of it (none where 0).
+    int flat_steps{ 0 };
 };
+
+// The least fall of the objective, relative to it, that counts as progress for Inner::flat_steps: at a stationary point
+// of the violation's least squares that does not meet the constraints, the search's steps went on being taken (each an
+// Armijo fall below the objective's rounding, its trust region still on, so no short step ended it) until its budget
+// was spent: 190 iterations of steps of 5e-15 on two contradictory equations.
+constexpr double flat_fall = 1e-10;
 // NOLINTEND(readability-redundant-member-init)
 
 [[nodiscard]] inline std::expected< SqpResult, Error > solve(
@@ -2366,6 +2398,43 @@ inline void add_counters( SqpCounters& to, const SqpCounters& from )
     }
 }
 
+// A futile cycle (16): the iterations stalled at a violation no lower than the last restoration left them (they gave
+// back what it gained), and this restoration ends no more than a tenth below the last one's violation, nor a tenfold
+// below the stall's. On an infeasible problem the iterations trade the violation for the objective after each
+// restoration, and the restorations end where the last one did: on two equations without a real solution, five times
+// from 1.42 to 0.995 and back, after which the solve ended stalled (281 iterations). On feasible problems that cycle
+// the restorations end lower each time (CUTEst's CAMSHAPE, DISCS, by a sixth to a half) or close the stall's violation
+// by orders of magnitude (SMMPSF, MESH: from the filter's ceiling 1e-2 to 1e-10, dozens of times, before they
+// converge). True at the second futile cycle in a row: the solve is infeasible. The last restoration's violation
+// updated.
+[[nodiscard]] inline bool futile( Progress& progress, double stall, double restored ) noexcept
+{
+    const bool none = stall >= progress.restored && restored >= 0.9 * progress.restored && restored >= 0.1 * stall;
+    progress.futile = none ? progress.futile + 1 : 0;
+    progress.restored = restored;
+    return progress.futile >= 2;
+}
+
+// An infeasible solve's answer: the restoration's (16) where its violation is lower than the stall's (with its
+// Jacobian, and the least-squares multipliers there), else the stall's. False: the iterations stop.
+[[nodiscard]] inline std::expected< bool, Error > infeasible_at(
+    const SparseProblem& p, const Scaling& scaling, std::optional< Point > answer, Point& at, SqpResult& out )
+{
+    if ( !answer || !( violation( *answer ) < violation( at ) ) )
+    {
+        return false;
+    }
+    ++out.counters.jacobians;
+    if ( auto jacobian = add_jacobian( p, scaling, *answer ); !jacobian )
+    {
+        return std::unexpected{ jacobian.error() };
+    }
+    at = std::move( *answer );
+    out.multipliers = least_squares_multipliers( at, out.counters );
+    out.stationarity = optimality_at( at, scaling.s, out.multipliers ).stationarity;
+    return false;
+}
+
 // Where no step is acceptable: stalled where the constraints are met (or in a restoration, which does not restore);
 // else the restoration (16), the point's pair in the filter (12) first, then the main iterations afresh from its
 // answer (its Jacobian, its Hessian with the least-squares multipliers there, the trust region as at a cold start).
@@ -2393,7 +2462,13 @@ inline void add_counters( SqpCounters& to, const SqpCounters& from )
         return false;
     }
     progress.filter.add( violation( at ), at.f );
+    const double stall = violation( at );
     Restored restored = restore( p, scaling, at, progress.filter, context.options, context.deadline, out );
+    if ( restored.point && futile( progress, stall, violation( *restored.point ) ) )
+    {
+        out.stop = SqpStop::Infeasible;
+        return infeasible_at( p, scaling, std::move( restored.point ), at, out );
+    }
     if ( !restored.point && ( progress.floored || restored.stop == SqpStop::Iterations ) )
     {
         out.stop = restored.stop;
@@ -2458,6 +2533,24 @@ inline void move_to( Progress& progress, Point& at, Accepted& accepted )
 [[nodiscard]] inline bool enough_for( const Inner& inner, const Point& at, const Scales& s )
 {
     return inner.enough && inner.enough( at.z.cwiseProduct( s.variable ) );
+}
+
+// How the iterations end at the point an accepted step reached (none: they go on): converged by (17), or (a
+// restoration's, a search's) at a point enough for its caller; stalled after the search's flat steps
+// (Inner::flat_steps: no feasible point within its reach), `flat` counting them (the objective `before` the step).
+[[nodiscard]] inline std::optional< SqpStop > ended(
+    bool done, const Inner& inner, const Point& at, const Scales& s, double before, int& flat )
+{
+    if ( done || enough_for( inner, at, s ) )
+    {
+        return SqpStop::Converged;
+    }
+    flat = at.f > before - ( flat_fall * std::fabs( before ) ) ? flat + 1 : 0;
+    if ( inner.flat_steps > 0 && flat >= inner.flat_steps )
+    {
+        return SqpStop::Stalled;
+    }
+    return std::nullopt;
 }
 
 // The start: the problem's scaling (the objective's from z), the first point with its Jacobian and the constraints'
@@ -2690,7 +2783,7 @@ inline void keep_best(
         auto g = p.values( x );
         return g && ( ( *g - s.target ).cwiseAbs().array() <= s.tolerance.array() ).all();
     };
-    const Inner how{ .restorable = false, .enough = meets };
+    const Inner how{ .restorable = false, .enough = meets, .flat_steps = 5 };
     auto result = solve( least, start.cwiseProduct( s.variable ), inner, how );
     if ( !result )
     {
@@ -2842,6 +2935,7 @@ struct Kept
         double delta = *inertia;
         const Step step = qp_step( kkt, delta, 0.0, x, s, out.counters, sides );
         const Optimality optimality = optimality_at( x, s, step.lambda );
+        const double logged = logged_stationarity( optimality, x, options.optimality );
         kept.stationarity = optimality.stationarity;
         kept.lambda = step.lambda;
         const bool converged = kkt_point( optimality, x, options.optimality );
@@ -2885,7 +2979,7 @@ struct Kept
         lambda = step.lambda;
         kept.at = x;
         out.stationarity = kept.stationarity;
-        report( x, nullptr, out );
+        report( x, nullptr, out, logged );
         if ( !out.history.empty() )
         {
             out.history.back().fallback = true;
@@ -3059,6 +3153,7 @@ inline std::expected< SqpResult, Error > solve(
     const impl::Report report{ .options = options, .s = s, .start = clock, .deadline = deadline };
     std::optional< impl::Feasible > best; // the fallback's start: the best feasible point met
     impl::keep_best( best, at, s, std::numeric_limits< double >::infinity(), {}, options.optimality );
+    int flat = 0; // the accepted iterations in a row whose objective fell by less than flat_fall of it
     for ( ; impl::going_on( out, options, deadline ); ++out.iterations )
     {
         const double multipliers = impl::regularised_for( progress, out );
@@ -3087,7 +3182,7 @@ inline std::expected< SqpResult, Error > solve(
         {
             out.converged = true;
             out.stop = SqpStop::Converged;
-            report( at, nullptr, out );
+            report( at, nullptr, out, outcome->logged );
             break;
         }
         if ( !outcome->accepted )
@@ -3115,16 +3210,17 @@ inline std::expected< SqpResult, Error > solve(
         const double there = out.stationarity; // at the point reached, where the test (17) found it stationary
         out.stationarity = here;
         report( at, &*outcome, out );
+        const double before = at.f;
         impl::move_to( progress, at, *outcome->accepted );
         impl::keep_best( best, at, s, std::numeric_limits< double >::infinity(), {}, options.optimality );
-        // Converged, or (a restoration's) a point enough for the main iterations: its purpose. Where not converged, the
-        // test (17) left the stationarity as it was (there == here).
-        if ( *done || impl::enough_for( inner, at, s ) )
+        // Converged, or (a restoration's) a point enough for the main iterations: its purpose; or the search's flat
+        // steps. Where not converged, the test (17) left the stationarity as it was (there == here).
+        if ( const auto end = impl::ended( *done, inner, at, s, before, flat ) )
         {
             out.stationarity = there;
             out.converged = *done;
             ++out.iterations;
-            out.stop = SqpStop::Converged;
+            out.stop = *end;
             report( at, nullptr, out );
             break;
         }

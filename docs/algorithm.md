@@ -286,6 +286,18 @@ the stall's own, one CUTEst problem fewer was solved) and the interior point (10
 that do not meet the constraints; where a later one fails, they stop. The
 restoration itself neither restores nor falls back.
 
+**A futile cycle**: the iterations stall again at a violation no lower than the last restoration left them (they gave
+back what it gained), and the restoration ends no more than a tenth below the last one's violation, nor a tenfold below
+the stall's. At the second futile cycle in a row the solve stops `Infeasible`, at the restoration's answer. On an
+infeasible problem the iterations trade the violation for the objective after each restoration, and the restorations
+end where the last one did: on x₀ + x₁ = 3 and x₀ x₁ = 4 (no real solution) they took θ from 1.42 to 0.995, and the
+iterations took it back, five times, after which the solve ended `Stalled` (281 iterations, until 0.21.0); it now ends
+`Infeasible` at ( 1.95, 2.05 ) after 53 (IPOPT's answer: ( 2, 2 )). On feasible problems that cycle, the restorations
+end lower each time (CUTEst's CAMSHAPE and DISCS, by a sixth to a half) or close the stall's violation by orders of
+magnitude (SMMPSF and MESH: from the filter's ceiling (13) 10^-2 to 10^-10, dozens of times, before they converge).
+A restoration run on from a cycle to its own convergence was tried, and lost those four: it converged at a local
+minimum of the violation (DISCS's at 0.99) that the main iterations, resumed from its early answer, had left.
+
 ## 4. Convergence and the end
 
 ```
@@ -356,6 +368,11 @@ LOOTSMA, a square on its bound 0; FLETCHER, every derivative of its equation zer
 stays the second try: from the pushed one, a stiff problem's search crawled where the start's own found a feasible
 point (CUTEst's TENBARS3). The main iterations keep the start as given: a start on its bounds is what an active-set
 method wants, and only the search, run where no feasible point was met, is pushed.
+
+A search ends without a feasible point where five accepted iterations in a row lower its objective by less than 10^-10
+of it. At a stationary point of its least squares that does not meet the constraints, its steps went on being taken
+until its budget was spent (until 0.21.0): each an Armijo fall below the objective's rounding, the trust region still
+on, so no short step ended it (190 iterations of steps of 5·10^-15 on the two equations of (16)'s cycle).
 
 The feasibility-keeping iterations take the QP's step (6) (the Hessian at the QP's last multipliers, the inertia
 correction alone), test (17) with its multipliers, then try the step's points
@@ -621,8 +638,11 @@ where those are not finite, the least-squares ones, `( J Jᵀ ) λ = −J ∇f`)
 The priced constraints are the prohibitive ones; a solve that stops shows its violated families.
 
 **The report** (`SqpIteration`, `sqp_heading`, `sqp_line`): one line an iteration, as IPOPT's and WORHP's logs give
-them. The point's objective, its infeasibility (the largest violation over its tolerance), its stationarity (17); the
-step from it: its length in scales, the share the line search took (1 the full step, 0 none: the last row), how the
+them. The point's objective, its infeasibility (the largest violation over its tolerance), its stationarity: the larger
+of (17)'s stationarity and complementarity, the latter in the former's units (over ‖ ∇f̂ ‖_∞, or over the floor (17)
+allows where that is larger), so that a row reads at most ε_opt where (17) holds but for the constraints (until 0.21.0
+the stationarity alone, which read 0 throughout on a problem whose every unknown has two finite bounds: (17) then
+counts every residual in the complementarity); the step from it: its length in scales, the share the line search took (1 the full step, 0 none: the last row), how the
 filter took it (IPOPT's letters: `f` for the objective, `h` for the violation), the KKT system's regularisation (the
 larger of (8) and (11)), whether the Hessian was evaluated anew, the evaluations so far and the seconds since the
 start. A restoration's iterations are marked.
