@@ -6,9 +6,9 @@
 // whole sparse problem (`sparse_by_ad`) from functions generic over the scalar type, called with dual numbers of one
 // column per unknown (dense inside: for small problems and tests). Optional: the solvers do not need it.
 //
-// The dual types are a family (`Duals`, LUNOPT's own by default): First, made by First::variable( value, j, n ), with
-// its value .v and its derivatives .d.get( j ); Second, a dual of First's (the Hessian's). A caller whose functions are
-// written for dual numbers of its own gives their family instead.
+// The dual types are a family (`Duals`, lunad's of dual.hpp by default): First, made by First::variable( value, j, n ),
+// with its value .v and its derivatives .d.get( j ); Second, a dual of First's (the Hessian's). A caller whose
+// functions are written for dual numbers of its own gives their family instead.
 #include <concepts>
 #include <cstddef>
 #include <expected>
@@ -29,7 +29,7 @@
 namespace lunopt
 {
 
-// LUNOPT's dual numbers (dual.hpp).
+// lunad's dual numbers, any number of columns (dual.hpp).
 struct Duals
 {
     using First = Dual< double >;

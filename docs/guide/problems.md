@@ -142,7 +142,8 @@ Two optional functions save work where an evaluation is dear:
 
 **By automatic differentiation.** `lunopt::sparse_by_ad( unknowns, constraints, g, f )` builds the whole problem from
 two functions written once, generic over the number type (they take a `std::vector< T >`; call functions such as
-`sqrt( x )` unqualified so that the dual numbers' overloads are found). It is dense inside, for small problems and
+`sqrt( x )` unqualified so that the dual numbers' overloads are found). The dual numbers are
+[lunad](https://lunad.readthedocs.io)'s. It is dense inside, for small problems and
 tests ([Getting started](getting-started.md) uses it); a large problem assembles its sparse derivatives itself, as in
 [Optimal control](optimal-control.md).
 

@@ -20,6 +20,8 @@ The Python package (`lunopt`, 0.9.0 on) contains the module built from LUNOPT's 
 Runtime Library Exception lets a program compiled with GCC carry its runtime under the program's own licence. pygmo,
 numpy and scipy are not in the package: the package uses whatever the user has installed. The library itself is
 header-only: a program that includes its headers compiles the Eigen files above into itself, and carries their notices.
+Its dual numbers (`lunopt/dual.hpp`) are [lunad](https://github.com/luna-space/lunad)'s, Luna Space's own under the same
+licence (MPL-2.0), which its `ad.hpp` needs; the Python package does not contain it.
 
 A dependency added to a binary package is added here in the same change, with its licence's text in `licenses/`.
 Found 2026-11-27: 0.13.0's sensitivity brought in COLAMD and the sparse LU without their notices here; added since

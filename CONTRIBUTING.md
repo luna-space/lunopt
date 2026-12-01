@@ -23,7 +23,8 @@ them stays available under the MPL-2.0 or another open-source licence.
 
 ## Building and testing
 
-LUNOPT is a header-only C++23 library on Eigen 5, with a Python module (nanobind) and a pygmo algorithm. The compilers
+LUNOPT is a header-only C++23 library on Eigen 5 and lunad (its dual numbers), with a Python module (nanobind) and a
+pygmo algorithm. The compilers
 are GCC 16 (`g++-16` on the path, or a build of it in `LUNOPT_GCC_ROOT`) and Clang 22. The Python tests use Python 3.12
 in `.venv-python`, with pygmo and nanobind 3.1.0 installed.
 
@@ -41,7 +42,7 @@ cmake --preset gate && cmake --build --preset gate && ctest --preset gate
 - **Style.** `.clang-format` and `.clang-tidy` decide: Allman braces, spaces inside brackets, types in `CamelCase`,
   functions and variables in `snake_case`. Errors are returned as `std::expected< T, lunopt::Error >`, never thrown.
 - **Licence notice.** Each new source file starts with the MPL-2.0 notice of the existing files; the gate checks it.
-- **Dependencies and other people's code.** The library depends on Eigen alone. A new dependency, or code taken from
+- **Dependencies and other people's code.** The library depends on Eigen and lunad alone. A new dependency, or code taken from
   another project, is discussed in an issue first: it must be under a licence compatible with the MPL-2.0, it is
   identified as third-party work when you submit it (section 5 of the agreement), and it goes into
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -11,6 +11,7 @@ raises `lunopt.Error` in Python.
 | `lunopt/sqp.hpp` | `SqpOptions`, `SqpResult`, `SqpStop`, `SqpIteration`, `SqpCounters`, `stop_name`, `sqp_heading`, `sqp_line`; the dense SQP `minimise` |
 | `lunopt/dense.hpp` | `Variable`, `Constraint`, `DenseProblem` |
 | `lunopt/ad.hpp` | `sparse_by_ad`, `objective_by_ad`, the dual numbers' `Duals` |
+| `lunopt/dual.hpp` | `Dual< T >`: lunad's `lunad::Dual< T, lunad::Dynamic >` (any number of columns), and lunad's functions |
 | `lunopt/differences.hpp` | `with_hessian_by_differences`, `hessian_pattern`, `group_columns`, `DifferenceOptions` |
 | `lunopt/quasi_newton.hpp` | `with_hessian_by_updates`, `QuasiNewtonOptions`, `QuasiNewtonUpdate`, `QuasiNewtonStart`, `QuasiNewtonCounts` |
 | `lunopt/sqp_diagnosis.hpp` | `diagnose`, `describe`, `SqpDiagnosis` |

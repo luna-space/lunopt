@@ -7,6 +7,13 @@ solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
 ## Unreleased
 
+- **The dual numbers are lunad's** ([lunad](https://github.com/luna-space/lunad), Luna Space's automatic
+  differentiation, MPL-2.0): `lunopt::Dual< T >` is `lunad::Dual< T, lunad::Dynamic >`, and the functions on duals
+  (`sqrt`, `sin`, `atan2`, `pow`, `sinh`, ...) lunad's, found as before by argument-dependent lookup. The same values
+  and derivatives, to the bit, but `atan2`'s derivatives (lunad's formula, which differs in the last bits) and `abs`
+  at −0 (+0 now). `Derivatives< T >` and the concept `ConstantFor` are gone: lunad's `DynamicStorage< T >` and
+  `ConstantOf`. CMake fetches lunad pinned by its hash where the project has no `lunad::lunad` target
+  (`LUNOPT_FETCH_LUNAD`), and the installed package finds an installed lunad 0.2. The Python package does not use it.
 - **The documentation site**, [lunopt.readthedocs.io](https://lunopt.readthedocs.io): the guide, the algorithm, the
   benchmarks and this changelog as Sphinx builds them from the repository's Markdown (MyST, the Furo theme), and the
   Python API from its docstrings (`.readthedocs.yaml`, `docs/conf.py`). `tools/check.sh site` builds it into

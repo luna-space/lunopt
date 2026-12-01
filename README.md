@@ -27,7 +27,8 @@ problems of up to about 10^4 unknowns; larger ones solve too, without that tunin
 - A diagnosis of a solve: the violated constraints, the prices, the bounds held, the
   dependent constraints and the unknowns nothing depends on.
 - A dense SQP with a damped BFGS update and an active-set QP, for small problems.
-- Header-only C++23 on Eigen 5; dual numbers for problems by automatic differentiation.
+- Header-only C++23 on Eigen 5; problems by automatic differentiation with [lunad](https://github.com/luna-space/lunad)'s
+  dual numbers.
 - Python bindings (`lunopt.minimise`) and a pygmo algorithm (`pygmo.algorithm( lunopt.sqp() )`).
 
 ## Use
@@ -50,7 +51,7 @@ const auto r = lunopt::minimise_sparse( problem, Eigen::VectorXd{ { 2.0, 0.3 } }
 (`lunopt::SparseProblem`). With CMake:
 
 ```cmake
-add_subdirectory(lunopt)  # or FetchContent; Eigen 5.0.1 fetched unless Eigen3::Eigen exists
+add_subdirectory(lunopt)  # or FetchContent; Eigen and lunad fetched unless Eigen3::Eigen, lunad::lunad exist
 target_link_libraries(your_target PRIVATE lunopt::lunopt)
 ```
 
@@ -112,9 +113,10 @@ use the repository's `.venv-python`) into `build/<preset>/python/lunopt`.
 
 ## Install
 
-- **C++**: header-only. With CMake, `add_subdirectory` or `FetchContent` of this repository (Eigen 5.0.1 is fetched
-  where the project has no `Eigen3::Eigen` target), or `cmake --install` it and `find_package( lunopt )` (an installed
-  Eigen 5 then); link `lunopt::lunopt`. A C++23 compiler: GCC 15 or 16, Clang 22.
+- **C++**: header-only. With CMake, `add_subdirectory` or `FetchContent` of this repository (Eigen 5.0.1 and lunad 0.2
+  are fetched where the project has no `Eigen3::Eigen` or `lunad::lunad` target), or `cmake --install` it and
+  `find_package( lunopt )` (an installed Eigen 5 and lunad 0.2 then); link `lunopt::lunopt`. A C++23 compiler: GCC 15
+  or 16, Clang 22.
 - **Python**: `pip install lunopt` (Linux wheels for CPython 3.12 to 3.14, from the first public release; numpy, and
   pygmo for `lunopt.sqp`), or from source with `pip install .` (scikit-build-core, CMake, a C++23 compiler).
 

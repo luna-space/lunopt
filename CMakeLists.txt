@@ -9,6 +9,7 @@ project(lunopt
 
 option(LUNOPT_BUILD_TESTS "Build LUNOPT's tests" ${PROJECT_IS_TOP_LEVEL})
 option(LUNOPT_FETCH_EIGEN "Fetch Eigen 5.0.1 where no Eigen3::Eigen target exists" ON)
+option(LUNOPT_FETCH_LUNAD "Fetch lunad 0.2 where no lunad::lunad target exists" ON)
 option(LUNOPT_WERROR "Warnings as errors in LUNOPT's own targets" OFF)
 set(LUNOPT_SANITIZE "" CACHE STRING "Sanitizers for the tests, e.g. address,undefined")
 option(LUNOPT_BUILD_BENCH "Build the benchmarks' driver (bench/, docs/benchmarks.md; never in a package)" OFF)
@@ -36,6 +37,26 @@ if(NOT TARGET Eigen3::Eigen)
     endif()
 endif()
 
+# lunad, the dual numbers of the automatic differentiation (lunopt/dual.hpp, ad.hpp): the including project's
+# lunad::lunad target where it has one, else lunad (MPL-2.0, Luna Space's) pinned by its hash, else an installed lunad
+# 0.2. Header-only, as Eigen: lunad's own CMake project is not configured.
+set(_lunopt_lunad lunad::lunad)
+if(NOT TARGET lunad::lunad)
+    if(LUNOPT_FETCH_LUNAD)
+        FetchContent_Declare(lunad
+            URL      https://github.com/luna-space/lunad/archive/78dca6d44da3cfe42b68530d3276f531bb937e82.tar.gz
+            URL_HASH SHA256=8c0aaec09aa06f4e53f577822efa7fa0c239eb13207741a9d6d9ac511aa33d47
+            DOWNLOAD_EXTRACT_TIMESTAMP ON
+            SOURCE_SUBDIR do-not-configure)
+        FetchContent_MakeAvailable(lunad)
+        add_library(lunopt_lunad INTERFACE)
+        target_include_directories(lunopt_lunad SYSTEM INTERFACE "${lunad_SOURCE_DIR}/include")
+        set(_lunopt_lunad lunopt_lunad)
+    else()
+        find_package(lunad 0.2 REQUIRED CONFIG)
+    endif()
+endif()
+
 # The library: header-only, C++23.
 include(GNUInstallDirs)
 add_library(lunopt INTERFACE)
@@ -43,8 +64,9 @@ add_library(lunopt::lunopt ALIAS lunopt)
 target_include_directories(lunopt INTERFACE "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
                                             "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_compile_features(lunopt INTERFACE cxx_std_23)
-# Installed, it asks for an installed Eigen 5 (lunoptConfig.cmake finds it), whichever Eigen built it here.
-target_link_libraries(lunopt INTERFACE "$<BUILD_INTERFACE:${_lunopt_eigen}>" "$<INSTALL_INTERFACE:Eigen3::Eigen>")
+# Installed, it asks for an installed Eigen 5 and lunad 0.2 (lunoptConfig.cmake finds them), whichever built it here.
+target_link_libraries(lunopt INTERFACE "$<BUILD_INTERFACE:${_lunopt_eigen}>" "$<INSTALL_INTERFACE:Eigen3::Eigen>"
+                                       "$<BUILD_INTERFACE:${_lunopt_lunad}>" "$<INSTALL_INTERFACE:lunad::lunad>")
 
 # cmake --install: the headers and lunoptConfig.cmake, for find_package( lunopt ) and the target lunopt::lunopt (not
 # from a Python wheel's build, which installs the module alone).

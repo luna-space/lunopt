@@ -450,8 +450,8 @@ constraints cannot be met).
 
 ## 7. The Lagrangian's Hessian
 
-The sparse SQP needs W (5). A problem gives it exactly (by hand, or by dual numbers: `sparse_by_ad` in `ad.hpp` makes
-the whole sparse problem from two functions generic over the scalar type), or LUNOPT computes it from first
+The sparse SQP needs W (5). A problem gives it exactly (by hand, or by dual numbers, lunad's: `sparse_by_ad` in `ad.hpp`
+makes the whole sparse problem from two functions generic over the scalar type), or LUNOPT computes it from first
 derivatives, by differences or by quasi-Newton updates (the Python layer's `method`: `"exact"`, `"differences"`,
 `"quasi-newton"`; `"auto"` is the exact Hessian where the problem has one, else differences; `"bfgs"` is the dense SQP
 of section 5).

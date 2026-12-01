@@ -7,14 +7,15 @@ optional (sparse matrices are accepted where it is installed), and so is pygmo (
 algorithm). From a source checkout, `pip install .` builds the module (scikit-build-core, CMake and a C++23 compiler).
 
 **C++.** LUNOPT is header-only. With CMake, add it as a subdirectory or with `FetchContent` (it fetches Eigen 5.0.1
-unless your project already has an `Eigen3::Eigen` target), or install it (`cmake --install`) and find it:
+and [lunad](https://github.com/luna-space/lunad), the dual numbers of its automatic differentiation, unless your
+project already has an `Eigen3::Eigen` or a `lunad::lunad` target), or install it (`cmake --install`) and find it:
 
 ```cmake
 find_package(lunopt REQUIRED)   # or add_subdirectory(lunopt), or FetchContent
 target_link_libraries(your_target PRIVATE lunopt::lunopt)
 ```
 
-It needs a C++23 compiler (GCC 15 or 16, Clang 22) and Eigen 5.
+It needs a C++23 compiler (GCC 15 or 16, Clang 22), Eigen 5 and lunad 0.2.
 
 ## A first problem
 
