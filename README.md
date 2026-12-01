@@ -123,6 +123,7 @@ use the repository's `.venv-python`) into `build/<preset>/python/lunopt`.
 ```bash
 bash tools/check.sh            # the gate: GCC, Clang, the sanitizers, clang-format, clang-tidy
 bash tools/check.sh gate       # one build and its tests (GCC)
+bash tools/check.sh site       # the documentation site into build/site (Sphinx, from docs/requirements.txt)
 ```
 
 The presets are in `CMakePresets.json`; the Python tests use Python 3.12 in `.venv-python` with nanobind 3.1.0 and
@@ -130,6 +131,8 @@ pygmo. The benchmarks against IPOPT on CUTEst's problems are in [docs/benchmarks
 run them (`bench/`).
 
 ## Documentation
+
+The documentation site, [lunopt.readthedocs.io](https://lunopt.readthedocs.io), is built from these files:
 
 - [The guide](docs/guide/README.md): installing, describing a problem, choosing the Hessian, solving, optimal control,
   diagnosis, sensitivity, pygmo, and a reference of every option and result field, with examples in C++ and Python

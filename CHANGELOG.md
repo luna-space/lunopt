@@ -5,6 +5,13 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
+## Unreleased
+
+- **The documentation site**, [lunopt.readthedocs.io](https://lunopt.readthedocs.io): the guide, the algorithm, the
+  benchmarks and this changelog as Sphinx builds them from the repository's Markdown (MyST, the Furo theme), and the
+  Python API from its docstrings (`.readthedocs.yaml`, `docs/conf.py`). `tools/check.sh site` builds it into
+  `build/site`, every warning an error, as the CI does; the package's documentation link points to it.
+
 ## 0.21.0 (2026-12-01)
 
 Infeasible problems end as infeasible, and sooner; the log's stationarity column counts the complementarity; the

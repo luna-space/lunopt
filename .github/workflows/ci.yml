@@ -46,3 +46,8 @@ jobs:
           bash tools/check.sh format
           bash tools/check.sh licence
           bash tools/check.sh docs
+      - name: The documentation site (Sphinx, as Read the Docs builds it)
+        run: |
+          uv venv --python 3.12 .venv-docs
+          uv pip install --python .venv-docs/bin/python -r docs/requirements.txt
+          bash tools/check.sh site

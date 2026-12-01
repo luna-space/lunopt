@@ -46,7 +46,7 @@ run_licence() {
     done < <(git ls-files --cached --others --exclude-standard -- 'include/*.hpp' 'tests/*.cpp' 'examples/*.cpp' \
         'python/*.cpp' 'python/*.py' 'python/CMakeLists.txt' 'tools/*.sh' 'tools/*.py' 'examples/*.py' \
         'CMakeLists.txt' 'cmake/*.cmake' 'cmake/*.in' 'bench/*.hpp' 'bench/*.cpp' 'bench/*.py' 'bench/CMakeLists.txt' \
-        '.github/*.yml' 'pyproject.toml' ':!bench/internal')
+        '.github/*.yml' 'pyproject.toml' 'docs/*.py' '.readthedocs.yaml' ':!bench/internal')
     if ((${#missing[@]})); then
         printf 'without the MPL-2.0 notice: %s\n' "${missing[@]}"
         failed+=("licence")
@@ -75,11 +75,25 @@ run_docs() {
     python3 tools/check_docs.py || failed+=("docs")
 }
 
+# The documentation site (Read the Docs' build, docs/conf.py) into build/site, every warning an error; with the tools of
+# docs/requirements.txt in .venv-docs (uv venv --python 3.12 .venv-docs; uv pip install --python .venv-docs/bin/python
+# -r docs/requirements.txt), skipped without them.
+run_site() {
+    step "the documentation site (Sphinx)"
+    if [[ ! -x .venv-docs/bin/sphinx-build ]]; then
+        echo "skipped: no .venv-docs"
+        return
+    fi
+    rm -rf build/site
+    .venv-docs/bin/sphinx-build -W --keep-going -q -b html docs build/site || failed+=("site")
+}
+
 case "$mode" in
-    all) run_preset gate; run_preset clang; run_preset asan; run_format; run_licence; run_docs; run_tidy ;;
+    all) run_preset gate; run_preset clang; run_preset asan; run_format; run_licence; run_docs; run_site; run_tidy ;;
     format) run_format ;;
     licence) run_licence ;;
     docs) run_docs ;;
+    site) run_site ;;
     *)   run_preset "$mode" ;;
 esac
 

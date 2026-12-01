@@ -1,0 +1,4 @@
+# The documentation site's tools (Read the Docs; locally .venv-docs, tools/check.sh site).
+sphinx==9.1.1
+myst-parser==5.2.0
+furo==2025.12.19

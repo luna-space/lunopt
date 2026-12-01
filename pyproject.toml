@@ -38,7 +38,7 @@ pygmo = ["pygmo>=2.19"]
 Homepage = "https://github.com/luna-space/lunopt"
 Source = "https://github.com/luna-space/lunopt"
 Changelog = "https://github.com/luna-space/lunopt/blob/main/CHANGELOG.md"
-Documentation = "https://github.com/luna-space/lunopt/blob/main/docs/algorithm.md"
+Documentation = "https://lunopt.readthedocs.io"
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
