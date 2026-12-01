@@ -161,6 +161,7 @@ damped BFGS for those of hundreds of unknowns whose Hessian is too indefinite fo
 | 0.18.0 | 113 | 665 | 37.7 | the KKT system's supernodal factor on threads (7), for systems of at least 20 000 rows |
 | 0.19.0 | 113 | 665 | 37.7 | the damped BFGS update (Q4) and the objective's value alone at trial points, beside the solver |
 | 0.20.0 | 113 | 665 | 37.7 | the limited-memory BFGS (Q5) and Hessians with a low-rank part, beside the solver |
+| 0.21.0 | 113 | 665 | 37.7 | infeasible problems end as infeasible: the futile cycle (16), the feasibility search's flat steps (19) |
 
 IPOPT 3.13.3 throughout: T0 113, T1 678, T1c 43.0.
 
