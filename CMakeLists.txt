@@ -3,7 +3,7 @@
 # not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 cmake_minimum_required(VERSION 3.30)
 project(lunopt
-    VERSION 0.21.0
+    VERSION 0.22.0
     DESCRIPTION "LUNOPT, the Lightweight Unified Nonlinear OPTimiser"
     LANGUAGES CXX)
 
@@ -38,14 +38,14 @@ if(NOT TARGET Eigen3::Eigen)
 endif()
 
 # lunad, the dual numbers of the automatic differentiation (lunopt/dual.hpp, ad.hpp): the including project's
-# lunad::lunad target where it has one, else lunad (MPL-2.0, Luna Space's) pinned by its hash, else an installed lunad
-# 0.2. Header-only, as Eigen: lunad's own CMake project is not configured.
+# lunad::lunad target where it has one, else lunad 0.2.0's release (MPL-2.0, Luna Space's) pinned by its hash, else
+# an installed lunad 0.2. Header-only, as Eigen: lunad's own CMake project is not configured.
 set(_lunopt_lunad lunad::lunad)
 if(NOT TARGET lunad::lunad)
     if(LUNOPT_FETCH_LUNAD)
         FetchContent_Declare(lunad
-            URL      https://github.com/luna-space/lunad/archive/78dca6d44da3cfe42b68530d3276f531bb937e82.tar.gz
-            URL_HASH SHA256=8c0aaec09aa06f4e53f577822efa7fa0c239eb13207741a9d6d9ac511aa33d47
+            URL      https://github.com/luna-space/lunad/archive/refs/tags/v0.2.0.tar.gz
+            URL_HASH SHA256=8b7fb56b9c6f80f98e98d1c60e6253ef5fb9b4aefc31fcb3bf9a3fa69027bd64
             DOWNLOAD_EXTRACT_TIMESTAMP ON
             SOURCE_SUBDIR do-not-configure)
         FetchContent_MakeAvailable(lunad)

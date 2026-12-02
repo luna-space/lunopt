@@ -5,15 +5,18 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
-## Unreleased
+## 0.22.0 (2026-12-02)
+
+The dual numbers are lunad's, and the documentation site. The solver is unchanged: T0, T1 and T1c solve the same
+problems (113, 665, 37.7), T0's in the same iterations.
 
 - **The dual numbers are lunad's** ([lunad](https://github.com/luna-space/lunad), Luna Space's automatic
   differentiation, MPL-2.0): `lunopt::Dual< T >` is `lunad::Dual< T, lunad::Dynamic >`, and the functions on duals
   (`sqrt`, `sin`, `atan2`, `pow`, `sinh`, ...) lunad's, found as before by argument-dependent lookup. The same values
   and derivatives, to the bit, but `atan2`'s derivatives (lunad's formula, which differs in the last bits) and `abs`
   at −0 (+0 now). `Derivatives< T >` and the concept `ConstantFor` are gone: lunad's `DynamicStorage< T >` and
-  `ConstantOf`. CMake fetches lunad pinned by its hash where the project has no `lunad::lunad` target
-  (`LUNOPT_FETCH_LUNAD`), and the installed package finds an installed lunad 0.2. The Python package does not use it.
+  `ConstantOf`. CMake fetches lunad 0.2.0's release, pinned by its hash, where the project has no
+  `lunad::lunad` target (`LUNOPT_FETCH_LUNAD`), and the installed package finds an installed lunad 0.2. The Python package does not use it.
 - **The documentation site**, [lunopt.readthedocs.io](https://lunopt.readthedocs.io): the guide, the algorithm, the
   benchmarks and this changelog as Sphinx builds them from the repository's Markdown (MyST, the Furo theme), and the
   Python API from its docstrings (`.readthedocs.yaml`, `docs/conf.py`). `tools/check.sh site` builds it into
