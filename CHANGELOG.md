@@ -9,8 +9,9 @@ solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
 Two defects found on a multiple shooting problem of 129 segments solved with the limited-memory BFGS (969 unknowns,
 907 equations, the Jacobian's singular values down to 5·10^-4), which stalled a few tolerances from its constraints.
-T0 solves the same problems in the same iterations (113) and T1c scores the same (37.7); T1 solves 666 for 665
-(POWELLSQ gained, none lost).
+T0 solves the same problems in the same iterations (113) and T1c scores the same (37.7); T1 solves 665 as before:
+POWELLSQ gained, and FERRISDC, which ends within an iteration of the 300 s limit, on the other side of it in the
+release's record (solved, 666, in the run before it on the same code).
 
 - **The KKT system's second regularisation beside a large diagonal Hessian** (7): beside a positive diagonal W (a
   limited-memory quasi-Newton's sparse part with its low-rank part's diagonal, a separable objective's) `δ_c` is
