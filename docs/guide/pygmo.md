@@ -91,7 +91,7 @@ also accepts.)
 ## The algorithm's options
 
 `lunopt.sqp( max_iterations=200, optimality=1e-6, tolerance=1e-8, method="auto", selection="best",
-replacement="best", central=True, quasi_newton_update=None, quasi_newton_memory=6 )`:
+replacement="best", central=True, quasi_newton_update=None, quasi_newton_memory=6, **options )`:
 
 - `method`, `central`, `quasi_newton_update`, `quasi_newton_memory`, `max_iterations`, `optimality`: as
   `lunopt.minimise`'s ([Choosing the Hessian](hessians.md), [Solving](solving.md)). `"auto"` takes the exact Hessian
@@ -99,6 +99,13 @@ replacement="best", central=True, quasi_newton_update=None, quasi_newton_memory=
   limited-memory BFGS where it has a gradient alone, and the dense SQP where it has no gradient (pygmo's estimate by
   differences then serves as one).
 - `tolerance`: the least tolerance of a constraint (pygmo's `c_tol` where larger).
+- Every other keyword is `lunopt.minimise`'s and goes to it as given: `step_tolerance`, `objective_scale`,
+  `scale_large_starts`, `negligible`, `warm`, `max_halvings`, `fallback`, `max_seconds`, `threads`, `factor`,
+  `quasi_newton_start` ([Solving](solving.md)). A problem whose values carry noise, a propagation's for one, may never
+  pass `optimality`: its stationarity stops falling where the steps' gains sink under the noise, and the line search
+  then halves for nothing. `negligible` ends such a solve, its constraints met, where a step's predicted gain is below
+  that share of the objective (a launcher's ascent through pygmo: 9 iterations with 1e-6 against 21 and a line search
+  that found no step without it).
 - `selection`, `replacement`: the individual optimised and the one its result replaces (`"best"`, `"worst"`,
   `"random"`, or an index), as pygmo's local optimisers.
 - `set_verbosity( n )` prints every n-th line of the log; `get_log()` gives ( iteration, objective, infeasibility,

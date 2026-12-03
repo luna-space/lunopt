@@ -32,6 +32,12 @@ release's record (solved, 666, in the run before it on the same code).
   T1c 30; a few lost and as many gained), T0's in 38 % fewer iterations, T1c's in 2 % more. A solve may end at
   another local optimum than before: pygmo's Luksan and Vlček problem of 50 unknowns by `auto`, at 6.2325 where it
   ended at 0. The dense damped BFGS and the rank-one updates keep the step's multipliers (no gain measured).
+- **The pygmo algorithm passes every option of `lunopt.minimise`**: `lunopt.sqp( ..., negligible=1e-6,
+  max_seconds=600 )` and the others (`step_tolerance`, `objective_scale`, `scale_large_starts`, `warm`,
+  `max_halvings`, `fallback`, `threads`, `factor`, `quasi_newton_start`); it took four before. A launcher's ascent
+  through pygmo, whose propagated values scatter by 3·10^-7 of the objective, never passed `optimality` and ended
+  each solve with a line search that found no step, half its time after the optimum was found; with `negligible`
+  1e-6 it ends at iteration 9.
 
 ## 0.22.0 (2026-12-02)
 

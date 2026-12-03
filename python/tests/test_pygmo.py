@@ -3,6 +3,7 @@
 # not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """LUNOPT as a pygmo algorithm."""
 
+import inspect
 import pickle
 import unittest
 
@@ -52,8 +53,28 @@ class Hs71Test(unittest.TestCase):
 
     def test_pickled(self):
         # Islands and archipelagos copy their algorithms.
-        algorithm = pickle.loads(pickle.dumps(pg.algorithm(lunopt.sqp(max_iterations=50))))
+        algorithm = pickle.loads(pickle.dumps(pg.algorithm(lunopt.sqp(max_iterations=50, negligible=1e-6))))
         self.assertEqual(algorithm.extract(lunopt.sqp).max_iterations, 50)
+        self.assertEqual(algorithm.extract(lunopt.sqp).options, {"negligible": 1e-6})
+
+    def test_minimises_options(self):
+        # Every option of lunopt.minimise reaches it (the time limit's stop, here).
+        algorithm = pg.algorithm(lunopt.sqp(max_seconds=1e-9, fallback=False))
+        algorithm.evolve(pg.population(self.problem, 1, seed=1))
+        self.assertEqual(algorithm.extract(lunopt.sqp).get_last_result().stop, "time")
+        self.assertIn("max_seconds: 1e-09", algorithm.get_extra_info())
+        with self.assertRaisesRegex(ValueError, "negligable: not an option"):
+            lunopt.sqp(negligable=1e-6)
+        self.assertEqual(
+            set(lunopt.algorithm.PASSED),
+            {
+                name
+                for name, p in inspect.signature(lunopt.minimise).parameters.items()
+                if p.kind is p.KEYWORD_ONLY
+            }
+            - {"method", "max_iterations", "optimality", "central", "progress"}
+            - {"quasi_newton_update", "quasi_newton_memory"},
+        )
 
 
 class WithoutDerivatives:

@@ -25,6 +25,20 @@ from . import Problem, minimise
 
 POLICIES = ("best", "worst", "random")
 METHODS = ("auto", "exact", "differences", "quasi-newton", "bfgs")
+# lunopt.minimise's options the algorithm passes as they are given: a pygmo user sets every one of them.
+PASSED = (
+    "step_tolerance",
+    "objective_scale",
+    "scale_large_starts",
+    "negligible",
+    "warm",
+    "max_halvings",
+    "fallback",
+    "max_seconds",
+    "threads",
+    "factor",
+    "quasi_newton_start",
+)
 
 
 class _Cached:
@@ -74,7 +88,9 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
         gradient an iteration, at most 1000 unknowns) or "lbfgs" (its limited-memory form, any size), and
         quasi_newton_memory the latter's pairs: lunopt.minimise's. set_verbosity( n ) prints every n-th iteration
         of the sparse SQP; get_log() lists ( iteration, objective, infeasibility, stationarity, step, alpha ) of the
-        last evolve.
+        last evolve. Every other keyword is lunopt.minimise's and passed to it: step_tolerance, objective_scale,
+        scale_large_starts, negligible, warm, max_halvings, fallback, max_seconds, threads, factor,
+        quasi_newton_start (minimise's defaults where not given).
     """
 
     def __init__(
@@ -88,11 +104,17 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
         central: bool = True,
         quasi_newton_update: str | None = None,
         quasi_newton_memory: int = 6,
+        **options,
     ):
         if method not in METHODS:
             raise ValueError(f"lunopt.sqp: the method is one of {METHODS}")
         if quasi_newton_update not in (None, "sr1", "bfgs", "lbfgs"):
             raise ValueError('lunopt.sqp: the quasi-Newton\'s update is "sr1", "bfgs" or "lbfgs"')
+        unknown = sorted(set(options) - set(PASSED))
+        if unknown:
+            raise ValueError(
+                f"lunopt.sqp: {', '.join(unknown)}: not an option; lunopt.minimise's are {', '.join(PASSED)}"
+            )
         for name, policy in (("selection", selection), ("replacement", replacement)):
             if not (isinstance(policy, int) or policy in POLICIES):
                 raise ValueError(f"lunopt.sqp: the {name} is one of {POLICIES} or an index")
@@ -105,6 +127,7 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
         self.central = central
         self.quasi_newton_update = quasi_newton_update
         self.quasi_newton_memory = int(quasi_newton_memory)
+        self.options = dict(options)
         self.verbosity = 0
         self._seed = None
         self._log = []
@@ -125,7 +148,8 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
             f"\tconstraint tolerance at least: {self.tolerance}\n\tselection: {self.selection}\n"
             f"\treplacement: {self.replacement}\n\tquasi-Newton update: {self._update() or 'sr1'}"
             f"{f' ({self.quasi_newton_memory} pairs)' if self._update() == 'lbfgs' else ''}\n"
-            f"\tverbosity: {self.verbosity}"
+            + "".join(f"\t{key}: {value}\n" for key, value in self.options.items())
+            + f"\tverbosity: {self.verbosity}"
         )
 
     def get_log(self) -> list:
@@ -202,6 +226,7 @@ class sqp:  # noqa: N801 (pygmo's algorithms are lower case: pygmo.ipopt, pygmo.
             "max_iterations": self.max_iterations,
             "optimality": self.optimality,
             "progress": progress,
+            **self.options,
         }
 
     @staticmethod
