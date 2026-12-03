@@ -140,6 +140,11 @@ Two optional functions save work where an evaluation is dear:
 - `low_rank( z, σ, y )`: a low-rank part of the Hessian, `W = hessian + u c uᵀ` (u of a few columns), which the solver
   never forms: it factors the sparse part and solves through the rest. LUNOPT's limited-memory BFGS uses it.
 
+And one setting, `weights`: the multipliers the solver asks the Hessian with at a new point. By default the QP's whose
+step led there (`HessianWeights::Step`); `HessianWeights::LeastSquares` for a Hessian that keeps what it was asked
+with, as a quasi-Newton update of the Lagrangian's does: the least-squares multipliers at the point, which carry
+nothing of the step's regularisation. LUNOPT's limited-memory BFGS sets it.
+
 **By automatic differentiation.** `lunopt::sparse_by_ad( unknowns, constraints, g, f )` builds the whole problem from
 two functions written once, generic over the number type (they take a `std::vector< T >`; call functions such as
 `sqrt( x )` unqualified so that the dual numbers' overloads are found). The dual numbers are

@@ -41,6 +41,7 @@ raises `lunopt.Error` in Python.
 | `hessian` | `( z, σ, y )` | the Hessian of `σ f + yᵀ g`, n × n, its lower triangle read |
 | `objective_value` (optional) | `( z )` | f alone, for the trial points |
 | `low_rank` (optional) | `( z, σ, y )` | `LowRank{ u, c }`: W = hessian + u c uᵀ |
+| `weights` (optional) | | `HessianWeights::Step` (the QP's multipliers) or `LeastSquares`: what y the Hessian is asked with |
 
 **Python** `Problem` fields:
 

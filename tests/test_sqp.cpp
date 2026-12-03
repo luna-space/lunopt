@@ -920,6 +920,164 @@ TEST_CASE( "The KKT system's second block's regularisation for the multipliers' 
     CHECK( impl::Kkt::delta_c_for( inf ) == 1e-8 );
 }
 
+TEST_CASE( "The KKT system's second block's regularisation beside a diagonal W's size (7)", "[problem][sqp][sparse]" )
+{
+    namespace impl = pr::detail::sparse_sqp_impl;
+    // The same beside a (positive diagonal) W of unit size or less, the base over the size above it.
+    CHECK( impl::Kkt::delta_c_beside( 1e-8, 0.0 ) == 1e-8 );
+    CHECK( impl::Kkt::delta_c_beside( 1e-8, 1.0 ) == 1e-8 );
+    CHECK( std::abs( impl::Kkt::delta_c_beside( 1e-8, 1e3 ) - 1e-11 ) < 1e-25 );
+    CHECK( std::abs( impl::Kkt::delta_c_beside( 1e-10, 1e4 ) - 1e-14 ) < 1e-28 );
+    CHECK( impl::Kkt::delta_c_beside( 1e-8, std::numeric_limits< double >::quiet_NaN() ) == 1e-8 );
+    // A chain of 200 steps x_{j+1} - x_j = d under kappa / 2 sum x_j^2, from x = 0: a convex QP, one iteration. The
+    // steps' Jacobian has singular values down to pi / 201, so that J H^-1 J^T has eigenvalues down to 2.4e-4 / kappa:
+    // beside kappa = 1e8 a regularisation of 1e-8 (1e-10 once the steps are seen to leave the constraints unmet)
+    // outweighs the smooth part of the steps' residuals, refinement no longer takes it out, and each iteration took a
+    // few per cent of it (until 0.23.0: not converged in 200 iterations; at kappa = 1e4, x to 2e-10 only).
+    constexpr Eigen::Index steps = 200;
+    constexpr double d = 1e-3;
+    for ( const double kappa : { 1.0, 1e4, 1e8 } )
+    {
+        pr::SparseProblem p{ .variables = std::vector< pr::Variable >(
+                                 static_cast< std::size_t >( steps ) + 1, pr::Variable{ .name = "x" } ),
+                             .constraints = std::vector< pr::Constraint >(
+                                 static_cast< std::size_t >( steps ),
+                                 pr::Constraint{ .name = "step", .target = d, .tolerance = 1e-10 } ) };
+        p.objective = [kappa]( const VectorXd& z ) -> std::expected< pr::ObjectiveValue, lunopt::Error >
+        { return pr::ObjectiveValue{ .f = 0.5 * kappa * z.squaredNorm(), .gradient = kappa * z }; };
+        p.values = []( const VectorXd& z ) -> std::expected< VectorXd, lunopt::Error >
+        { return VectorXd{ z.tail( steps ) - z.head( steps ) }; };
+        p.derivatives = []( const VectorXd& z ) -> std::expected< pr::SparseEvaluation, lunopt::Error >
+        {
+            pr::SparseMatrix j( steps, steps + 1 );
+            j.reserve( Eigen::VectorXi::Constant( steps + 1, 2 ) );
+            for ( Eigen::Index i = 0; i < steps; ++i )
+            {
+                j.insert( i, i ) = -1.0;
+                j.insert( i, i + 1 ) = 1.0;
+            }
+            j.makeCompressed();
+            return pr::SparseEvaluation{ .g = z.tail( steps ) - z.head( steps ), .jacobian = j };
+        };
+        p.hessian = [kappa](
+                        const VectorXd& z, double sigma,
+                        const VectorXd& ) -> std::expected< pr::SparseMatrix, lunopt::Error >
+        {
+            pr::SparseMatrix w( z.size(), z.size() );
+            w.setIdentity();
+            w *= sigma * kappa;
+            return w;
+        };
+        const auto r = pr::minimise_sparse( p, VectorXd::Zero( steps + 1 ), { .optimality = 1e-9 } );
+        INFO( ( r ? std::string{} : r.error().message ) );
+        REQUIRE( r );
+        CHECK( r->converged );
+        CHECK( r->iterations <= 2 );
+        double worst = 0.0;
+        for ( Eigen::Index j = 0; j <= steps; ++j )
+        {
+            worst = std::max( worst, std::abs( r->z[j] - ( d * ( static_cast< double >( j ) - ( 0.5 * steps ) ) ) ) );
+        }
+        std::println(
+            "a chain of {} steps beside a Hessian of {:.0e}: {} iterations, x within {:.2e}", steps, kappa,
+            r->iterations, worst );
+        CHECK( worst < 1e-12 );
+    }
+}
+
+TEST_CASE(
+    "The Hessian's weights: the step's multipliers, or the least-squares ones (section 7)", "[problem][sqp][sparse]" )
+{
+    // min | x - a |^2 on a sphere and the surface x0 + x1 x2 = 1, from a start off both: the Hessian's calls recorded.
+    struct Call
+    {
+        VectorXd z;
+        double sigma;
+        VectorXd y;
+    };
+    const auto gradient = []( const VectorXd& z ) { return VectorXd{ 2.0 * ( z - vec( { 2.0, 0.5, -1.0 } ) ) }; };
+    const auto jacobian = []( const VectorXd& z )
+    {
+        MatrixXd j( 2, 3 );
+        j << 2.0 * z[0], 2.0 * z[1], 2.0 * z[2], 1.0, z[2], z[1];
+        return j;
+    };
+    const auto problem = [&]( std::shared_ptr< std::vector< Call > > calls )
+    {
+        pr::SparseProblem p{ .variables = std::vector< pr::Variable >( 3, pr::Variable{ .name = "x" } ),
+                             .constraints = {
+                                 pr::Constraint{ .name = "sphere", .target = 4.0, .tolerance = 1e-10 },
+                                 pr::Constraint{ .name = "surface", .target = 1.0, .tolerance = 1e-10 } } };
+        p.objective = [gradient]( const VectorXd& z ) -> std::expected< pr::ObjectiveValue, lunopt::Error >
+        {
+            const VectorXd g = gradient( z );
+            return pr::ObjectiveValue{ .f = 0.25 * g.squaredNorm(), .gradient = g };
+        };
+        p.values = []( const VectorXd& z ) -> std::expected< VectorXd, lunopt::Error >
+        { return vec( { z.squaredNorm(), z[0] + ( z[1] * z[2] ) } ); };
+        p.derivatives = [jacobian]( const VectorXd& z ) -> std::expected< pr::SparseEvaluation, lunopt::Error >
+        {
+            return pr::SparseEvaluation{ .g = vec( { z.squaredNorm(), z[0] + ( z[1] * z[2] ) } ),
+                                         .jacobian = jacobian( z ).sparseView() };
+        };
+        p.hessian = [calls = std::move( calls )](
+                        const VectorXd& z, double sigma,
+                        const VectorXd& y ) -> std::expected< pr::SparseMatrix, lunopt::Error >
+        {
+            calls->push_back( { .z = z, .sigma = sigma, .y = y } );
+            MatrixXd w = 2.0 * ( sigma + y[0] ) * MatrixXd::Identity( 3, 3 );
+            w( 2, 1 ) += y[1];
+            w( 1, 2 ) += y[1];
+            return pr::SparseMatrix{ w.sparseView() };
+        };
+        return p;
+    };
+    const VectorXd start = vec( { 3.0, 2.0, 1.0 } );
+    // The least-squares multipliers at a call's point, in the solver's unit scales: min | sigma grad f + J^T y |.
+    const auto off = [&]( const Call& c )
+    {
+        const MatrixXd j = jacobian( c.z );
+        const VectorXd y = -( j * j.transpose() ).ldlt().solve( j * ( c.sigma * gradient( c.z ) ) );
+        return ( c.y - y ).cwiseAbs().maxCoeff() / std::max( y.cwiseAbs().maxCoeff(), 1e-12 );
+    };
+    double step = 0.0;
+    double least = 0.0;
+    for ( const bool least_squares : { false, true } )
+    {
+        auto calls = std::make_shared< std::vector< Call > >();
+        pr::SparseProblem p = problem( calls );
+        p.weights = least_squares ? pr::HessianWeights::LeastSquares : pr::HessianWeights::Step;
+        const auto r = pr::minimise_sparse( p, start, { .optimality = 1e-9 } );
+        INFO( ( r ? std::string{} : r.error().message ) );
+        REQUIRE( r );
+        CHECK( r->converged );
+        REQUIRE( calls->size() >= 3 );
+        double worst = 0.0;
+        for ( const Call& c : *calls )
+        {
+            worst = std::max( worst, off( c ) );
+        }
+        ( least_squares ? least : step ) = worst;
+        std::println(
+            "the Hessian's weights, {}: {} iterations, {} Hessians, off the least-squares multipliers by {:.1e} of "
+            "them "
+            "at most",
+            least_squares ? "least squares" : "the step's", r->iterations, calls->size(), worst );
+    }
+    // Asked for, every call's weights are the least-squares multipliers there; the step's are not, off the optimum.
+    CHECK( least < 1e-6 );
+    CHECK( step > 1e-3 );
+    // The limited-memory BFGS asks for the least-squares ones; the other updates take the step's.
+    for ( const auto update : { pr::QuasiNewtonUpdate::SymmetricRankOne, pr::QuasiNewtonUpdate::DampedBfgs,
+                                pr::QuasiNewtonUpdate::LimitedBfgs } )
+    {
+        const auto q = pr::with_hessian_by_updates(
+            problem( std::make_shared< std::vector< Call > >() ), pr::QuasiNewtonOptions{ .update = update } );
+        REQUIRE( q );
+        CHECK( ( q->weights == pr::HessianWeights::LeastSquares ) == ( update == pr::QuasiNewtonUpdate::LimitedBfgs ) );
+    }
+}
+
 TEST_CASE( "The unknowns of large starts scaled by their size (2)", "[problem][sqp][sparse]" )
 {
     namespace impl = pr::detail::sparse_sqp_impl;

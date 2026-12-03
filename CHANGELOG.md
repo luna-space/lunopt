@@ -5,6 +5,33 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
+## 0.23.0 (2026-12-03)
+
+Two defects found on a multiple shooting problem of 129 segments solved with the limited-memory BFGS (969 unknowns,
+907 equations, the Jacobian's singular values down to 5·10^-4), which stalled a few tolerances from its constraints.
+T0 solves the same problems in the same iterations (113) and T1c scores the same (37.7); T1 solves 666 for 665
+(POWELLSQ gained, none lost).
+
+- **The KKT system's second regularisation beside a large diagonal Hessian** (7): beside a positive diagonal W (a
+  limited-memory quasi-Newton's sparse part with its low-rank part's diagonal, a separable objective's) `δ_c` is
+  `10^-8` over the least of its entries where that is above 1. With `δ_c` the same beside any W, the step left in its
+  linearised constraints every direction whose eigenvalue of `Ĵ H⁻¹ Ĵᵀ` it outweighed, and iterative refinement no
+  longer took it out: a convex QP of 201 unknowns with a Hessian of 10^8 (a chain of 200 steps; `tests/test_sqp.cpp`)
+  ended unconverged after 210 iterations and now takes one; on the multiple shooting problem a quasi-Newton W of 20
+  left half of the smooth part of the defects in every step. A W with entries off its diagonal is as before, and so
+  is the regularisation of a trust region (11), under which the constraints' directions of small singular values stay
+  damped with the step.
+- **The limited-memory BFGS's pairs on the least-squares multipliers** (Q5): the weights of the Lagrangian's
+  gradient's change are `min ‖ ∇f̂ + Ĵᵀ λ ‖` at the new point, not the QP's multipliers, which carry the QP's
+  regularisation and the point's violation over the Jacobian's small singular values. The pairs kept those, γ grew
+  with them and the next QP's multipliers with γ: on the multiple shooting problem γ went from 20 to 10^10 in twelve
+  iterations and the steps to the constraints' alone. A problem says which weights its Hessian is asked with
+  (`SparseProblem::weights`, `HessianWeights::Step` by default, `LeastSquares`), and `with_hessian_by_updates` sets it
+  for `QuasiNewtonUpdate::LimitedBfgs`. On CUTEst with those updates the same numbers of problems are solved (T0 105,
+  T1c 30; a few lost and as many gained), T0's in 38 % fewer iterations, T1c's in 2 % more. A solve may end at
+  another local optimum than before: pygmo's Luksan and Vlček problem of 50 unknowns by `auto`, at 6.2325 where it
+  ended at 0. The dense damped BFGS and the rank-one updates keep the step's multipliers (no gain measured).
+
 ## 0.22.0 (2026-12-02)
 
 The dual numbers are lunad's, and the documentation site. The solver is unchanged: T0, T1 and T1c solve the same

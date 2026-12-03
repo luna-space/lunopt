@@ -14,6 +14,7 @@
 // (a collocation) assembles its blocks itself.
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <functional>
@@ -62,6 +63,13 @@ struct LowRank
 using SparseLowRank = std::function< std::expected< LowRank, Error >(
     const Eigen::VectorXd& z, double sigma, const Eigen::VectorXd& y ) >;
 
+// The constraints' weights y the solver asks the Hessian (5) with at a new point (docs/algorithm.md section 7).
+enum class HessianWeights : std::uint8_t
+{
+    Step,         // the multipliers of the QP (6) whose step led there
+    LeastSquares, // the least-squares multipliers at the point, over the unknowns the QP's answer holds at no bound
+};
+
 // NOLINTBEGIN(readability-redundant-member-init): explicit {} so that designated initialisers may omit them
 struct SparseProblem
 {
@@ -73,6 +81,8 @@ struct SparseProblem
     SparseHessian hessian{};
     SparseObjectiveValue objective_value{}; // optional: else the trial points take `objective`, the gradient too
     SparseLowRank low_rank{};               // optional: W's low-rank part beside `hessian`
+    // A Hessian that keeps what it was asked with (a quasi-Newton update of the Lagrangian's) wants LeastSquares.
+    HessianWeights weights{ HessianWeights::Step };
 
     [[nodiscard]] std::size_t unknowns() const noexcept { return variables.size(); }
     [[nodiscard]] std::size_t equations() const noexcept { return constraints.size(); }

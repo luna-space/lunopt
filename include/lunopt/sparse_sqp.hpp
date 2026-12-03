@@ -463,10 +463,32 @@ public:
         return std::isfinite( multipliers ) ? std::clamp( 1e-8 / std::max( multipliers, 1.0 ), 1e-10, 1e-8 ) : delta_s;
     }
 
+    // The second block's regularisation beside a positive diagonal W of the size `curvature` (the least of its
+    // entries, curvature_size below): `base` over it where it is above 1. The factor's stability is that of the system
+    // scaled to a first block of unit size, [ H / h, J^T; J, -delta_c h ] (a diagonal scaling changes no pivot of a
+    // factor without pivoting), and so is what refinement must take out: its contraction along a constraint direction
+    // is delta_c / ( delta_c + mu ), mu that direction's eigenvalue of J H^-1 J^T, of the size sigma^2 / h for J's
+    // singular value sigma. With delta_c the same beside any W, a diagonal W of 1e8 left every direction of sigma
+    // below 1 in the step's linearised constraints, and a convex QP took hundreds of iterations (the tests' chain); a
+    // limited-memory quasi-Newton W of 20 on a multiple shooting problem of 129 segments left half of the defects'
+    // part that is smooth over the segments. A positive diagonal W alone (a limited-memory quasi-Newton's sparse part
+    // with its low-rank part's diagonal, a separable objective's): its least entry bounds H from below. Beside a W
+    // with entries off the diagonal the least diagonal entry bounds nothing (an indefinite Lagrangian's is large
+    // where H has directions of no curvature): scaled to it, a collocated low-thrust transfer that converges in 11
+    // iterations ran 265 without, its multipliers at 1e8. Nor for the regularisations delta_w: those are a trust
+    // region, and with them the constraints' directions of small sigma are damped as the step is (scaled down with
+    // delta_w too, CUTEst's problems with dependent rows took steps of any length there: DISCS, HVYCRASH, VANDERM1,
+    // VANDERM2 and ZIGZAG ended without a factor, nine more were lost and four gained).
+    [[nodiscard]] static double delta_c_beside( double base, double curvature ) noexcept
+    {
+        return curvature > 1.0 ? base / curvature : base; // NaN: base
+    }
+
     // counters: where the factors are counted and timed (none: not); multipliers: the size of the multipliers expected
-    // (delta_c_for; 0: 1e-8); low: W's low-rank part u c u^T beside w (none: no such part).
+    // (delta_c_for; 0: 1e-8); low: W's low-rank part u c u^T beside w (none: no such part); balanced: the second
+    // block's regularisation scaled to a positive diagonal W's size (delta_c_beside; false: the same beside any W).
     Kkt( const SparseMatrix& w, const SparseMatrix& j, SqpCounters* counters = nullptr, double multipliers = 0.0,
-         const LowRank* low = nullptr )
+         const LowRank* low = nullptr, bool balanced = true )
         : w_{ &w }
         , j_{ &j }
         , n_{ w.rows() }
@@ -477,6 +499,12 @@ public:
         if ( low != nullptr && low->u.cols() > 0 )
         {
             reduce( *low );
+        }
+        if ( balanced )
+        {
+            const double base = delta_c_;
+            delta_c_ = delta_c_beside( base, curvature_size() );
+            balanced_down_ = delta_c_ < base;
         }
         rows_ = Eigen::VectorXd::Ones( m_ );
         Eigen::VectorXd largest = Eigen::VectorXd::Zero( m_ );
@@ -554,6 +582,8 @@ public:
     [[nodiscard]] const SparseMatrix& jacobian() const noexcept { return *j_; }
     // The rows' equilibrating factors: a constraint's residual in units of its row's largest entry.
     [[nodiscard]] const Eigen::VectorXd& rows() const noexcept { return rows_; }
+    // Whether the second block's regularisation is below its base beside W's size.
+    [[nodiscard]] bool balanced_down() const noexcept { return balanced_down_; }
     [[nodiscard]] Eigen::Index unknowns() const noexcept { return n_; }
     [[nodiscard]] Eigen::Index equations() const noexcept { return m_; }
 
@@ -645,6 +675,38 @@ private:
         }
         numeric();
         return inertia();
+    }
+
+    // W's size for delta_c_beside: where W is diagonal and positive, the least of its entries, its low-rank part's
+    // diagonal with them (a limited-memory quasi-Newton W's sparse part is its gamma on the diagonal; an entry not
+    // stored counts 0); else 0 (no scaling).
+    [[nodiscard]] double curvature_size() const
+    {
+        if ( n_ == 0 )
+        {
+            return 0.0;
+        }
+        Eigen::VectorXd d = Eigen::VectorXd::Zero( n_ );
+        for ( Eigen::Index k = 0; k < w_->outerSize(); ++k )
+        {
+            for ( SparseMatrix::InnerIterator it( *w_, k ); it; ++it )
+            {
+                if ( it.row() == it.col() )
+                {
+                    d[it.row()] += it.value();
+                }
+                else if ( it.value() != 0.0 )
+                {
+                    return 0.0;
+                }
+            }
+        }
+        if ( low_u_.cols() > 0 )
+        {
+            d += low_u_.cwiseAbs2() * low_l_;
+        }
+        const double least = d.minCoeff();
+        return std::isfinite( least ) && least > 0.0 ? least : 0.0;
     }
 
     // The numeric factor of k_, by the solve's supernodal factor or Eigen's.
@@ -882,6 +944,7 @@ private:
     Eigen::Index m_;
     SqpCounters* counters_;
     double delta_c_;
+    bool balanced_down_{ false };
     Eigen::VectorXd rows_;
     SparseMatrix equilibrated_;
     Eigen::VectorXd sigma_;
@@ -946,17 +1009,18 @@ private:
 }
 
 // The KKT system of W and J factored with the inertia correction (8), its second block's regularisation for
-// multipliers of the size `multipliers` (Kkt::delta_c_for); where that finds no factor of the right inertia, 1e-8 again
-// (a Jacobian short of rank needs it: CUTEst's LUKVLI14 at 1e-10). The inertia correction used, or an error.
+// multipliers of the size `multipliers` (Kkt::delta_c_for) and W's size (Kkt::delta_c_beside); where that
+// finds no factor of the right inertia, 1e-8 again, beside any W (a Jacobian short of rank needs it:
+// CUTEst's LUKVLI14 at 1e-10). The inertia correction used, or an error.
 [[nodiscard]] inline std::expected< double, Error > factor_system(
     std::optional< Kkt >& system, const Curvature& w, const SparseMatrix& j, SqpCounters* counters, double multipliers,
     double& last )
 {
     system.emplace( w.lower, j, counters, multipliers, &w.low );
     auto inertia = regularise( *system, last );
-    if ( !inertia && Kkt::delta_c_for( multipliers ) < Kkt::delta_s )
+    if ( !inertia && ( Kkt::delta_c_for( multipliers ) < Kkt::delta_s || system->balanced_down() ) )
     {
-        system.emplace( w.lower, j, counters, 0.0, &w.low );
+        system.emplace( w.lower, j, counters, 0.0, &w.low, false );
         inertia = regularise( *system, last );
     }
     return inertia;
@@ -2020,14 +2084,18 @@ constexpr double complementarity_floor = 1e-9;
     }
 }
 
-// The least-squares multipliers at the start: min || grad + J^T lambda ||, by the KKT system with W = I.
-[[nodiscard]] inline Eigen::VectorXd least_squares_multipliers( const Point& at, SqpCounters& counters )
+// The least-squares multipliers at a point: min || grad + J^T lambda ||, by the KKT system with W = I; `held` (the
+// bounds a QP's answer holds, or none): over the unknowns it holds at no bound (Sigma large on the others, as the
+// corrections (14) hold them: their rows of the stationarity are their bounds' multipliers').
+[[nodiscard]] inline Eigen::VectorXd least_squares_multipliers(
+    const Point& at, SqpCounters& counters, const Sides& held = {} )
 {
     const Eigen::Index n = at.z.size();
     SparseMatrix identity( n, n );
     identity.setIdentity();
     Kkt kkt{ identity, at.j, &counters };
-    if ( !kkt.factor( Eigen::VectorXd::Zero( n ), 0.0 ) )
+    const Eigen::VectorXd sigma = holding( held, n, 1.0 + at.grad.cwiseAbs().maxCoeff() );
+    if ( !kkt.factor( sigma.size() == n ? sigma : Eigen::VectorXd::Zero( n ), 0.0 ) )
     {
         return Eigen::VectorXd::Zero( at.c.size() );
     }
@@ -2086,7 +2154,12 @@ constexpr double complementarity_floor = 1e-9;
     progress.stationarity = out.stationarity;
     if ( !( progress.keep && accepted.full && falling ) )
     {
-        auto next = hessian_at( p, scaling, accepted.point, outcome.step.lambda );
+        // The weights: the step's QP's multipliers, or (a Hessian that keeps them, section 7) the least-squares ones.
+        auto next = hessian_at(
+            p, scaling, accepted.point,
+            p.weights == HessianWeights::LeastSquares
+                ? least_squares_multipliers( accepted.point, out.counters, outcome.step.held )
+                : outcome.step.lambda );
         if ( !next )
         {
             return std::unexpected{ next.error() };

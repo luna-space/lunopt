@@ -1264,6 +1264,11 @@ inline void read_objective(
         p.low_rank = [s]( const Eigen::VectorXd& z, double sigma, const Eigen::VectorXd& y )
         { return detail::quasi_newton_impl::low_rank_at( *s, z, sigma, y ); };
     }
+    // (Q5)'s pairs keep the weights they were asked with: the least-squares multipliers (docs/algorithm.md section 7).
+    if ( options.update == QuasiNewtonUpdate::LimitedBfgs )
+    {
+        p.weights = HessianWeights::LeastSquares;
+    }
     return p;
 }
 

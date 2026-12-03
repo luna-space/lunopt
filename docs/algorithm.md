@@ -3,7 +3,7 @@
 LUNOPT, the Lightweight Unified Nonlinear OPTimiser, minimises a smooth objective subject to smooth equality
 constraints and bounds. This document is its algorithm, with the equations the code's comments cite by number: (1) to
 (28) here, (D1) to (D4) for the Hessian by differences, (Q1) to (Q5) for the quasi-Newton Hessian and (S1) to (S6) for
-the sensitivity. It describes LUNOPT 0.22.0.
+the sensitivity. It describes LUNOPT 0.23.0.
 
 LUNOPT holds:
 
@@ -86,7 +86,9 @@ against a tolerance of 10^-10, would count 100.)
 ```
 
 The solver asks for it with `σ = 1 / f_s` and `y = r ∘ λ`, and uses `diag( s ) W diag( s )` in the scaled unknowns.
-Only its lower triangle is read.
+Only its lower triangle is read. λ is the multipliers of the QP (6) whose step led to the point, or, where the problem
+says so (`SparseProblem::weights`, `HessianWeights::LeastSquares`: section 7's limited-memory updates do), the
+least-squares multipliers at the point.
 
 ## 2. The sparse SQP's step
 
@@ -128,7 +130,21 @@ every iteration (57 analyses for 59 systems until then). Inside the factor, Ĵ's
 equilibrated by their largest entries, and static regularisations `+δ_s` on the first block and `−δ_c` on the second
 (`δ_s = δ_c = 10^-8`) make the matrix quasi-definite where W is positive definite, which keeps a factor without pivoting
 stable (Gill, Saunders and Shinnerl 1996); iterative refinement against the matrix without them takes them out of the
-answer. Where the constraints' rows are dependent (a degenerate active set), refinement cannot take `δ_c` out, and the
+answer. Beside a positive diagonal W whose entries are all above 1 (with a low-rank part, its diagonal counted in),
+`δ_c` is `10^-8` over the least of them, h: the factor is as stable as that of the system scaled to a first block of
+unit size (a diagonal scaling changes no pivot of a factor without pivoting), and refinement contracts along a
+constraint direction by `δ_c / ( δ_c + μ )`, μ that direction's eigenvalue of `Ĵ H⁻¹ Ĵᵀ`, of the size `σ² / h` for
+Ĵ's singular value σ. With `δ_c` the same beside any W, a diagonal Hessian of `10^8` left every direction of σ below 1
+in the step's linearised constraints: a convex QP of 201 unknowns (a chain of 200 steps, whose Jacobian's singular
+values go down to 0.016) was not solved in 200 iterations, where it now takes one; and a limited-memory quasi-Newton
+W of 20 (Q5) left half of the smooth part of a multiple shooting problem's defects in every step. A positive diagonal
+W alone: its least entry bounds H from below. Beside a W with entries off its diagonal the least diagonal entry bounds
+nothing (an indefinite Lagrangian's is large where H has directions without curvature), and scaled to it a collocated
+low-thrust transfer that converges in 11 iterations ran 265 without. Nor are the regularisations δ counted in h: they
+are a trust region, and under one the constraints' directions of small σ are damped with the step (scaled down with δ
+as well, CUTEst's problems with dependent rows took steps of any length there: five ended without a factor, nine more
+were lost and four gained).
+Where the constraints' rows are dependent (a degenerate active set), refinement cannot take `δ_c` out, and the
 step leaves `δ_c λ` in its linearised constraints: once a step has left a tenth of a tolerance there, the solve's later
 systems take `δ_c = 10^-8 / max( 1, ‖ λ ‖_∞ )`, within `10^-10` and `10^-8`, and `10^-8` again where that finds no
 factor of the right inertia (a Jacobian short of rank needs it). With multipliers of 10^2 to 10^4, CUTEst's model
@@ -575,6 +591,20 @@ solved 106, the others 105 and 99, and where all three solve (90) in a quarter o
 transfer took 85 iterations, where the full matrix (Q4) took 447: a dense BFGS keeps curvature the multipliers have
 since changed. More pairs help the multiple shooting problem (31 iterations at 6, 23 at 10, 20 at 20) and not the
 transfer (95 at 20).
+
+**The weights of (Q5)'s pairs** are the least-squares multipliers at the new point, `min ‖ ∇f̂ + Ĵᵀ λ ‖` over the
+unknowns the QP's answer holds at no bound (the problem's `weights`, section 1), not the QP's own. The QP's multipliers
+carry what its regularisation and the point's violation put into them: from a point off the constraints,
+`λ = ( Ĵ H⁻¹ Ĵᵀ )⁻¹ ( c − Ĵ H⁻¹ ∇f̂ )`, whose first term grows with H and, along Ĵ's small singular values, with
+`c / σ²`. A pair keeps the weights it was made with; γ, `‖ y ‖ / ‖ s ‖`, then grows with them, the next QP's H with
+γ, and its multipliers with H: on a multiple shooting problem of 129 segments (969 unknowns, the Jacobian's singular
+values down to `5·10^-4`) γ went from 20 to `10^5` in five iterations and to `10^10` in twelve, the multipliers to
+thousands of times their values at the solution, and the steps to the constraints' alone. With the least-squares
+multipliers γ stays, and the same stage converges. On CUTEst with these updates the same numbers of problems are
+solved either way (T0: 105, four lost and four gained; T1c: 30, three and three), T0's in 38 % fewer iterations and
+T1c's in 2 % more. The dense update (Q4) and the rank-one updates (Q1) keep the step's: measured on T1c they gained
+nothing (5 for 6, and 44 for 45 with six lost and five gained); (Q1)'s elements learn each function's own curvature
+whatever the weights.
 
 ## 8. An optimum's parametric sensitivity
 
