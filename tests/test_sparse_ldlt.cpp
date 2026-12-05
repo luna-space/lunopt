@@ -3,7 +3,8 @@
 // not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The KKT system's supernodal factor (sparse_ldlt.hpp; docs/algorithm.md (7), section 2): solutions against a dense
 // solve, the inertia against a dense eigendecomposition, the same bits for any number of threads (the solve's leaves in
-// chunks too), a zero pivot, and the patterns padded and joined.
+// chunks, the tasks above them on their graph or in order, a chain one task), a zero pivot, and the patterns padded and
+// joined.
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -72,6 +73,32 @@ LowerMatrix control_kkt( Index stages, double curvature, unsigned seed )
     return a;
 }
 
+// A side x side grid's five-point Laplacian with a diagonal shift, by its lower triangle: a tree that branches.
+LowerMatrix grid( Index side )
+{
+    std::vector< Triplet > entries;
+    const auto at = [side]( Index i, Index j ) { return i * side + j; };
+    for ( Index i = 0; i < side; ++i )
+    {
+        for ( Index j = 0; j < side; ++j )
+        {
+            entries.emplace_back( at( i, j ), at( i, j ), 4.1 );
+            if ( i > 0 )
+            {
+                entries.emplace_back( at( i, j ), at( i - 1, j ), -1.0 );
+            }
+            if ( j > 0 )
+            {
+                entries.emplace_back( at( i, j ), at( i, j - 1 ), -1.0 );
+            }
+        }
+    }
+    LowerMatrix a( side * side, side * side );
+    a.setFromTriplets( entries.begin(), entries.end() );
+    a.makeCompressed();
+    return a;
+}
+
 // The whole symmetric matrix, dense.
 MatrixXd dense( const LowerMatrix& a )
 {
@@ -116,7 +143,8 @@ TEST_CASE( "The supernodal LDL^T: solutions and inertia against dense ones (7)",
 
 TEST_CASE( "The supernodal LDL^T: the same factor and solutions for any number of threads", "[ldlt]" )
 {
-    const LowerMatrix a = control_kkt( 4000, 1.0, 11 );
+    // A grid's tree branches: tasks side by side, those above the leaves large enough for a graph of their own.
+    const LowerMatrix a = grid( 240 );
     const VectorXd b = VectorXd::LinSpaced( a.rows(), -3.0, 1.0 ).array().cos();
     lunopt::SparseLdlt one( 1 );
     one.analyse( a );
@@ -127,8 +155,9 @@ TEST_CASE( "The supernodal LDL^T: the same factor and solutions for any number o
         lunopt::SparseLdlt many( threads );
         many.analyse( a );
         REQUIRE( many.factor( a ) );
-        INFO( threads << " threads, " << many.task_count() << " tasks" );
+        INFO( threads << " threads, " << many.task_count() << " tasks, " << many.solve_chunks() << " chunks" );
         CHECK( many.task_count() > 1 );
+        CHECK( many.solve_top_on_graph() );
         CHECK( many.pivots() == one.pivots() );
         CHECK( many.solve( b ) == x1 );
         // A second factor of the same pattern, other values: the analysis reused.
@@ -136,6 +165,28 @@ TEST_CASE( "The supernodal LDL^T: the same factor and solutions for any number o
         scaled *= 2.0;
         REQUIRE( many.factor( scaled ) );
         CHECK( ( many.solve( b ) - 0.5 * x1 ).cwiseAbs().maxCoeff() < 1e-12 * x1.cwiseAbs().maxCoeff() );
+    }
+}
+
+TEST_CASE( "The supernodal LDL^T: a chain of supernodes one task", "[ldlt]" )
+{
+    // An optimal control problem's tree is a chain: a task that is its parent's only child runs with it, so the chain
+    // is one task (handed over task by task it took four times the factor's time on threads).
+    const LowerMatrix a = control_kkt( 4000, 1.0, 11 );
+    const VectorXd b = VectorXd::LinSpaced( a.rows(), -3.0, 1.0 ).array().cos();
+    lunopt::SparseLdlt one( 1 );
+    one.analyse( a );
+    REQUIRE( one.factor( a ) );
+    const VectorXd x1 = one.solve( b );
+    for ( const int threads : { 2, 8 } )
+    {
+        lunopt::SparseLdlt many( threads );
+        many.analyse( a );
+        REQUIRE( many.factor( a ) );
+        INFO( threads << " threads" );
+        CHECK( many.task_count() == 1 );
+        CHECK( many.pivots() == one.pivots() );
+        CHECK( many.solve( b ) == x1 );
     }
 }
 
@@ -187,6 +238,7 @@ TEST_CASE( "The supernodal LDL^T: the solve's leaves in chunks on the threads, t
         REQUIRE( many.factor( a ) );
         INFO( threads << " threads, " << many.task_count() << " tasks, " << many.solve_chunks() << " chunks" );
         CHECK( many.solve_chunks() > 1 );
+        CHECK( !many.solve_top_on_graph() );
         CHECK( many.solve( b ) == x1 );
     }
 }

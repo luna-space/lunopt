@@ -847,13 +847,15 @@ private:
     }
 
     // The solve's tasks. Its work at a supernode is its block's entries, a few hundred where the factor's is tens of
-    // thousands, so that a task's handover through the workers' lock costs as much as its work: the tasks without
-    // tasks below them (whole subtrees, most of them a leaf supernode alone) go to the threads in chunks of about an
-    // eighth of a thread's share of their entries, and the tasks above them run in order on the calling thread, after
-    // the chunks going forward and before them going backward. On a collocated transfer with the attitude (3.3e5 rows,
-    // 1.3e5 supernodes, 2.6e4 tasks of which 2.5e4 leaves, the tasks above 700 supernodes) a solve took 15 ms on the
-    // solver's threads, task by task, against 24 ms on one; in chunks 9.2 ms, the same bits. Where the tasks above
-    // hold most of the entries, the tree's own order.
+    // thousands, so that a task's handover through the workers' lock (3 to 5 us) costs as much as its work (about a
+    // nanosecond an entry): the tasks without tasks below them (whole subtrees, most of them a leaf supernode alone)
+    // go to the threads in chunks of about an eighth of a thread's share of their entries; the tasks above them on
+    // their own graph where they hold top_task_entries each on average, else in order on the calling thread (after the
+    // chunks going forward, before them going backward). On a collocated transfer with the attitude (3.3e5 rows, 1.3e5
+    // supernodes, 2.5e4 leaves, the tasks above them 700 supernodes of 2000 entries) a solve took 15 ms on the
+    // solver's threads, task by task, against 24 ms on one; 9.2 ms so, the same bits.
+    static constexpr double top_task_entries = 16384.0;
+
     void solve_split()
     {
         solve_leaves_.clear();
@@ -862,6 +864,7 @@ private:
         double top = 0.0;
         double all = 0.0;
         Array< double > leaf_entries;
+        Array< Index > place( task_parent_.size(), -1 );
         for ( Index t = 0; t < task_parent_.size(); ++t )
         {
             double entries = 0.0;
@@ -877,11 +880,11 @@ private:
             }
             else
             {
+                place[t] = solve_top_.size();
                 solve_top_.push_back( t );
                 top += entries;
             }
         }
-        split_ = top <= 0.5 * all;
         const double chunk = ( all - top ) / ( 8.0 * static_cast< double >( threads_ ) );
         double filled = 0.0;
         solve_chunks_.push_back( 0 );
@@ -895,6 +898,33 @@ private:
             }
         }
         solve_chunks_.push_back( solve_leaves_.size() );
+        const Index count = solve_top_.size();
+        top_graph_ = count > 1 && top >= top_task_entries * static_cast< double >( count );
+        // The tasks above as a graph of their own: k's successor its parent's place, its children's places below.
+        top_up_start_.assign( count + 1, 0 );
+        top_up_next_.clear();
+        top_down_start_.assign( count + 1, 0 );
+        for ( Index k = 0; k < count; ++k )
+        {
+            const Index p = task_parent_[solve_top_[k]];
+            top_up_start_[k + 1] = top_up_start_[k] + ( p >= 0 ? 1 : 0 );
+            if ( p >= 0 )
+            {
+                top_up_next_.push_back( place[p] );
+                ++top_down_start_[place[p] + 1];
+            }
+        }
+        std::partial_sum( top_down_start_.begin(), top_down_start_.end(), top_down_start_.begin() );
+        top_down_next_ = Array< Index >( top_up_next_.size() );
+        Array< Index > fill( top_down_start_.begin(), top_down_start_.end() - 1 );
+        for ( Index k = 0; k < count; ++k )
+        {
+            const Index p = task_parent_[solve_top_[k]];
+            if ( p >= 0 )
+            {
+                top_down_next_[fill[place[p]]++] = k;
+            }
+        }
     }
 
     // Each subtree's work (its fronts' and their contributions') and its supernodes but the root's.
@@ -954,6 +984,53 @@ private:
                 }
             }
         }
+        merge_chains();
+    }
+
+    // A task that is its parent task's only child cannot run beside it: the two are one task, and so a chain of them
+    // (a collocation's tree is mostly one: 2.6e4 tasks of a supernode each, handed over one after another through the
+    // workers' lock, made a KKT system of 4e5 rows factor four times and solve fourteen times slower on 14 threads than
+    // on one). In postorder such a child's supernodes end where its parent's supernode begins.
+    void merge_chains()
+    {
+        const Index count = task_first_.size();
+        Array< Index > parent( count, -1 );
+        Array< Index > children( count, 0 );
+        for ( Index t = 0; t < count; ++t )
+        {
+            const Index p = nodes_[task_last_[t]].parent;
+            parent[t] = p >= 0 ? task_of_[p] : -1;
+            if ( parent[t] >= 0 )
+            {
+                ++children[parent[t]];
+            }
+        }
+        Array< char > kept( count, 1 );
+        for ( Index t = 0; t < count; ++t )
+        {
+            const Index p = parent[t];
+            if ( p >= 0 && children[p] == 1 && task_first_[p] == task_last_[t] + 1 )
+            {
+                task_first_[p] = task_first_[t];
+                kept[t] = 0;
+            }
+        }
+        Array< Index > first;
+        Array< Index > last;
+        for ( Index t = 0; t < count; ++t )
+        {
+            if ( kept[t] != 0 )
+            {
+                for ( Index k = task_first_[t]; k <= task_last_[t]; ++k )
+                {
+                    task_of_[k] = first.size();
+                }
+                first.push_back( task_first_[t] );
+                last.push_back( task_last_[t] );
+            }
+        }
+        task_first_ = std::move( first );
+        task_last_ = std::move( last );
     }
 
     // The tasks' parents and successors: bottom-up a task's parent, top-down its children.
@@ -1008,13 +1085,17 @@ private:
     Array< Index > down_start_;
     Array< Index > down_next_;
     Array< Index > update_start_{ 0 };
-    // The solve's tasks without tasks below them (in order), those above (in order, children before parents), and
-    // whether the solve runs the leaves on the threads and the rest in order (solve_split).
+    // The solve's tasks without tasks below them (in order) and those above (in order, children before parents);
+    // the chunks of solve_leaves_ handed to the threads (chunk k is [ solve_chunks_[k], solve_chunks_[k + 1] )); the
+    // tasks above as a graph of their own (places in solve_top_), and whether the solve runs them so (solve_split).
     Array< Index > solve_leaves_;
     Array< Index > solve_top_;
-    // The chunks of solve_leaves_ handed to the threads: chunk k is [ solve_chunks_[k], solve_chunks_[k + 1] ).
     Array< Index > solve_chunks_;
-    bool split_{ false };
+    Array< Index > top_up_start_;
+    Array< Index > top_up_next_;
+    Array< Index > top_down_start_;
+    Array< Index > top_down_next_;
+    bool top_graph_{ false };
     Index stored_{ 0 };
     double flops_{ 0.0 };
 };
@@ -1151,65 +1232,75 @@ public:
     [[nodiscard]] Index stored() const noexcept { return analysis_->stored_; }
     [[nodiscard]] Index supernodes() const noexcept { return analysis_->nodes_.size(); }
     [[nodiscard]] Index task_count() const noexcept { return analysis_->task_parent_.size(); }
-    // The solve's chunks of leaves on the threads (0: the tasks in the tree's order, or the calling thread alone).
+    // The solve's chunks of leaves on the threads (0: the calling thread alone), and whether the tasks above them run
+    // on their own graph (else in order on the calling thread).
     [[nodiscard]] Index solve_chunks() const noexcept
     {
         const auto& a = *analysis_;
-        return threads_ > 1 && a.task_parent_.size() > 1 && a.split_ ? a.solve_chunks_.size() - 1 : 0;
+        return threads_ > 1 && a.task_parent_.size() > 1 ? a.solve_chunks_.size() - 1 : 0;
     }
+    [[nodiscard]] bool solve_top_on_graph() const noexcept { return solve_chunks() > 0 && analysis_->top_graph_; }
     // The factor's floating-point operations, about.
     [[nodiscard]] double flops() const noexcept { return analysis_->flops_; }
     [[nodiscard]] bool factored() const noexcept { return factored_; }
 
 private:
-    // The solve's forward and backward passes on the threads: the leaves in chunks and the tasks above them in order
-    // (Analysis::solve_split), or the tasks in the tree's order.
+    // The solve's forward and backward passes on the threads: the leaves in chunks, the tasks above them on their graph
+    // or in order (Analysis::solve_split).
     void solve_on_threads( Eigen::VectorXd& x, Array< double >& carried ) const
     {
         const auto& a = *analysis_;
-        const std::function< void( Index ) > up = [&]( Index t )
+        const auto up = [&]( Index t )
         {
             for ( Index s = a.task_first_[t]; s <= a.task_last_[t]; ++s )
             {
                 forward_node( s, x, carried );
             }
         };
-        const std::function< void( Index ) > down = [&]( Index t )
+        const auto down = [&]( Index t )
         {
             for ( Index s = a.task_last_[t]; s >= a.task_first_[t]; --s )
             {
                 backward_node( s, x );
             }
         };
-        if ( !a.split_ )
+        const auto leaves = [&]( const auto& pass )
         {
-            workers().run( a.up_start_, a.up_next_, up );
-            x.array() /= d_.array();
-            workers().run( a.down_start_, a.down_next_, down );
-            return;
-        }
-        const auto chunk = [&]( const std::function< void( Index ) >& pass )
-        {
-            return [&a, &pass]( Index c )
-            {
-                for ( Index k = a.solve_chunks_[c]; k < a.solve_chunks_[c + 1]; ++k )
+            workers().for_each(
+                a.solve_chunks_.size() - 1,
+                [&]( Index c )
                 {
-                    pass( a.solve_leaves_[k] );
-                }
-            };
+                    for ( Index k = a.solve_chunks_[c]; k < a.solve_chunks_[c + 1]; ++k )
+                    {
+                        pass( a.solve_leaves_[k] );
+                    }
+                } );
         };
-        const Index chunks = a.solve_chunks_.size() - 1;
-        workers().for_each( chunks, chunk( up ) );
-        for ( const Index t : a.solve_top_ )
+        leaves( up );
+        if ( a.top_graph_ )
         {
-            up( t );
+            workers().run( a.top_up_start_, a.top_up_next_, [&]( Index k ) { up( a.solve_top_[k] ); } );
+        }
+        else
+        {
+            for ( const Index t : a.solve_top_ )
+            {
+                up( t );
+            }
         }
         x.array() /= d_.array();
-        for ( Index k = a.solve_top_.size(); k-- > 0; )
+        if ( a.top_graph_ )
         {
-            down( a.solve_top_[k] );
+            workers().run( a.top_down_start_, a.top_down_next_, [&]( Index k ) { down( a.solve_top_[k] ); } );
         }
-        workers().for_each( chunks, chunk( down ) );
+        else
+        {
+            for ( Index k = a.solve_top_.size(); k-- > 0; )
+            {
+                down( a.solve_top_[k] );
+            }
+        }
+        leaves( down );
     }
 
     using Supernode = detail::ldlt_impl::Supernode;

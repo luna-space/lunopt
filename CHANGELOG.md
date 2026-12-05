@@ -11,10 +11,13 @@ solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
   product of an expression's diagonal and a sparse matrix evaluated the expression again for every column, a cost of
   rows times columns (3.8 s on a problem of 1.6·10^5 equations). The same results to the bit.
 - The supernodal factor's solve hands its leaf subtrees to the threads in chunks (about eight a thread) and runs the
-  supernodes above them in order on the calling thread, where it handed every task through the workers' lock: a solve's
-  work at a supernode is a few hundred entries, about the cost of the handover. On a KKT system of 3.3·10^5 rows and
-  1.3·10^5 supernodes a solve took 9.2 ms in place of 15 ms, and the iterations' solves less than half their time.
-  `SparseLdlt::solve_chunks`. The same results to the bit for any number of threads.
+  tasks above them on a graph of their own where they are large, else in order on the calling thread, where it handed
+  every task through the workers' lock: a solve's work at a supernode is a few hundred entries, about the cost of the
+  handover. On a KKT system of 3.3·10^5 rows and 1.3·10^5 supernodes a solve took 9.2 ms in place of 15 ms, and the
+  iterations' solves less than half their time. `SparseLdlt::solve_chunks`, `::solve_top_on_graph`.
+- A task that is its parent task's only child is merged with it, so that a chain of supernodes (an optimal control
+  problem's tree) is one task: on a chain of 4·10^5 rows the factor took 92 ms and the solve 137 ms on 14 threads
+  against 22 ms and 10 ms on one; now as on one. The same results to the bit for any number of threads.
 
 ## 0.23.0 (2026-12-03)
 
