@@ -5,6 +5,12 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
+## Unreleased
+
+- The constraints' factors applied at a solve's start (`rescale`) in a time linear in the Jacobian's entries: Eigen's
+  product of an expression's diagonal and a sparse matrix evaluated the expression again for every column, a cost of
+  rows times columns (3.8 s on a problem of 1.6·10^5 equations). The same results to the bit.
+
 ## 0.23.0 (2026-12-03)
 
 Two defects found on a multiple shooting problem of 129 segments solved with the limited-memory BFGS (969 unknowns,

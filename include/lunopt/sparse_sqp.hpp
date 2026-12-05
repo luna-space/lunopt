@@ -324,7 +324,10 @@ template< class Problem >
 inline void rescale( Scaling& scaling, Point& at )
 {
     const Eigen::VectorXd row = row_factors( at.j, scaling.row );
-    at.j = ( row.cwiseQuotient( scaling.row ) ).asDiagonal() * at.j;
+    // Evaluated first: Eigen's product of an expression's diagonal and a sparse matrix evaluates the expression again
+    // for every column, a cost of rows x columns (seconds at 10^5 of each).
+    const Eigen::VectorXd factor = row.cwiseQuotient( scaling.row );
+    at.j = factor.asDiagonal() * at.j;
     at.c = ( at.g - scaling.s.target ).cwiseProduct( row );
     scaling.row = row;
 }
