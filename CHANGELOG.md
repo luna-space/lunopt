@@ -5,7 +5,11 @@ versions up to 0.13.0 were internal, before LUNOPT was published under the Mozil
 for the record. The figures are problems solved on two sets of CUTEst problems: T0, 115 small ones (IPOPT 3.13.3
 solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 
-## Unreleased
+## 0.24.0 (2026-12-05)
+
+The KKT system's factor and solves on threads faster where its tree is large or a chain; the solver's arithmetic
+unchanged: the same results to the bit for any number of threads. T0 113 in the same iterations; T1 665 and T1c
+37.7 as 0.23.0's, their runs on one thread a problem.
 
 - The constraints' factors applied at a solve's start (`rescale`) in a time linear in the Jacobian's entries: Eigen's
   product of an expression's diagonal and a sparse matrix evaluated the expression again for every column, a cost of

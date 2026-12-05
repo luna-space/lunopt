@@ -164,6 +164,7 @@ damped BFGS for those of hundreds of unknowns whose Hessian is too indefinite fo
 | 0.21.0 | 113 | 665 | 37.7 | infeasible problems end as infeasible: the futile cycle (16), the feasibility search's flat steps (19) |
 | 0.22.0 | 113 | 665 | 37.7 | the dual numbers are lunad's; the solver unchanged |
 | 0.23.0 | 113 | 665 | 37.7 | the KKT system's second regularisation beside a large diagonal Hessian (7); the limited-memory BFGS's pairs on the least-squares multipliers (Q5); POWELLSQ gained, FERRISDC at the time limit's edge |
+| 0.24.0 | 113 | 665 | 37.7 | the KKT factor's solves on the threads, its chains of tasks merged (7); the solver's arithmetic unchanged |
 
 IPOPT 3.13.3 throughout: T0 113, T1 678, T1c 43.0.
 
