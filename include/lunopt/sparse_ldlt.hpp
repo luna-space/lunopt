@@ -833,7 +833,7 @@ private:
     }
 
     // The threads' tasks: subtrees of little work one task each (their supernodes in order), the others one each; then
-    // the tasks' successors and the forward solve's places.
+    // the tasks' successors, the forward solve's places and the solve's split.
     void tasks()
     {
         partition();
@@ -843,6 +843,58 @@ private:
         {
             update_start_[k + 1] = update_start_[k] + nodes_[k].rows - nodes_[k].columns;
         }
+        solve_split();
+    }
+
+    // The solve's tasks. Its work at a supernode is its block's entries, a few hundred where the factor's is tens of
+    // thousands, so that a task's handover through the workers' lock costs as much as its work: the tasks without
+    // tasks below them (whole subtrees, most of them a leaf supernode alone) go to the threads in chunks of about an
+    // eighth of a thread's share of their entries, and the tasks above them run in order on the calling thread, after
+    // the chunks going forward and before them going backward. On a collocated transfer with the attitude (3.3e5 rows,
+    // 1.3e5 supernodes, 2.6e4 tasks of which 2.5e4 leaves, the tasks above 700 supernodes) a solve took 15 ms on the
+    // solver's threads, task by task, against 24 ms on one; in chunks 9.2 ms, the same bits. Where the tasks above
+    // hold most of the entries, the tree's own order.
+    void solve_split()
+    {
+        solve_leaves_.clear();
+        solve_top_.clear();
+        solve_chunks_.clear();
+        double top = 0.0;
+        double all = 0.0;
+        Array< double > leaf_entries;
+        for ( Index t = 0; t < task_parent_.size(); ++t )
+        {
+            double entries = 0.0;
+            for ( Index s = task_first_[t]; s <= task_last_[t]; ++s )
+            {
+                entries += static_cast< double >( nodes_[s].rows ) * static_cast< double >( nodes_[s].columns );
+            }
+            all += entries;
+            if ( down_start_[t + 1] == down_start_[t] )
+            {
+                solve_leaves_.push_back( t );
+                leaf_entries.push_back( entries );
+            }
+            else
+            {
+                solve_top_.push_back( t );
+                top += entries;
+            }
+        }
+        split_ = top <= 0.5 * all;
+        const double chunk = ( all - top ) / ( 8.0 * static_cast< double >( threads_ ) );
+        double filled = 0.0;
+        solve_chunks_.push_back( 0 );
+        for ( Index k = 0; k < solve_leaves_.size(); ++k )
+        {
+            filled += leaf_entries[k];
+            if ( filled >= chunk && k + 1 < solve_leaves_.size() )
+            {
+                solve_chunks_.push_back( k + 1 );
+                filled = 0.0;
+            }
+        }
+        solve_chunks_.push_back( solve_leaves_.size() );
     }
 
     // Each subtree's work (its fronts' and their contributions') and its supernodes but the root's.
@@ -956,6 +1008,13 @@ private:
     Array< Index > down_start_;
     Array< Index > down_next_;
     Array< Index > update_start_{ 0 };
+    // The solve's tasks without tasks below them (in order), those above (in order, children before parents), and
+    // whether the solve runs the leaves on the threads and the rest in order (solve_split).
+    Array< Index > solve_leaves_;
+    Array< Index > solve_top_;
+    // The chunks of solve_leaves_ handed to the threads: chunk k is [ solve_chunks_[k], solve_chunks_[k + 1] ).
+    Array< Index > solve_chunks_;
+    bool split_{ false };
     Index stored_{ 0 };
     double flops_{ 0.0 };
 };
@@ -1039,7 +1098,8 @@ public:
 
     // The solution of the factored system for b: forward by the supernodes, each passing its update of the rows below
     // it to its parent (in the children's order, as the factor), then backward from the roots; on the threads, with the
-    // same result for any number. Not to be called concurrently on one factor.
+    // same result for any number (a supernode's arithmetic and its children's order are the same whichever thread
+    // runs it and whatever ran before). Not to be called concurrently on one factor.
     [[nodiscard]] Eigen::VectorXd solve( const Eigen::VectorXd& b ) const
     {
         Eigen::VectorXd x( analysis_->n_ );
@@ -1064,23 +1124,7 @@ public:
         }
         else
         {
-            const std::function< void( Index ) > up = [&]( Index t )
-            {
-                for ( Index s = analysis_->task_first_[t]; s <= analysis_->task_last_[t]; ++s )
-                {
-                    forward( s );
-                }
-            };
-            workers().run( analysis_->up_start_, analysis_->up_next_, up );
-            x.array() /= d_.array();
-            const std::function< void( Index ) > down = [&]( Index t )
-            {
-                for ( Index s = analysis_->task_last_[t]; s >= analysis_->task_first_[t]; --s )
-                {
-                    backward( s );
-                }
-            };
-            workers().run( analysis_->down_start_, analysis_->down_next_, down );
+            solve_on_threads( x, carried );
         }
         Eigen::VectorXd out( analysis_->n_ );
         for ( Index i = 0; i < analysis_->n_; ++i )
@@ -1107,11 +1151,67 @@ public:
     [[nodiscard]] Index stored() const noexcept { return analysis_->stored_; }
     [[nodiscard]] Index supernodes() const noexcept { return analysis_->nodes_.size(); }
     [[nodiscard]] Index task_count() const noexcept { return analysis_->task_parent_.size(); }
+    // The solve's chunks of leaves on the threads (0: the tasks in the tree's order, or the calling thread alone).
+    [[nodiscard]] Index solve_chunks() const noexcept
+    {
+        const auto& a = *analysis_;
+        return threads_ > 1 && a.task_parent_.size() > 1 && a.split_ ? a.solve_chunks_.size() - 1 : 0;
+    }
     // The factor's floating-point operations, about.
     [[nodiscard]] double flops() const noexcept { return analysis_->flops_; }
     [[nodiscard]] bool factored() const noexcept { return factored_; }
 
 private:
+    // The solve's forward and backward passes on the threads: the leaves in chunks and the tasks above them in order
+    // (Analysis::solve_split), or the tasks in the tree's order.
+    void solve_on_threads( Eigen::VectorXd& x, Array< double >& carried ) const
+    {
+        const auto& a = *analysis_;
+        const std::function< void( Index ) > up = [&]( Index t )
+        {
+            for ( Index s = a.task_first_[t]; s <= a.task_last_[t]; ++s )
+            {
+                forward_node( s, x, carried );
+            }
+        };
+        const std::function< void( Index ) > down = [&]( Index t )
+        {
+            for ( Index s = a.task_last_[t]; s >= a.task_first_[t]; --s )
+            {
+                backward_node( s, x );
+            }
+        };
+        if ( !a.split_ )
+        {
+            workers().run( a.up_start_, a.up_next_, up );
+            x.array() /= d_.array();
+            workers().run( a.down_start_, a.down_next_, down );
+            return;
+        }
+        const auto chunk = [&]( const std::function< void( Index ) >& pass )
+        {
+            return [&a, &pass]( Index c )
+            {
+                for ( Index k = a.solve_chunks_[c]; k < a.solve_chunks_[c + 1]; ++k )
+                {
+                    pass( a.solve_leaves_[k] );
+                }
+            };
+        };
+        const Index chunks = a.solve_chunks_.size() - 1;
+        workers().for_each( chunks, chunk( up ) );
+        for ( const Index t : a.solve_top_ )
+        {
+            up( t );
+        }
+        x.array() /= d_.array();
+        for ( Index k = a.solve_top_.size(); k-- > 0; )
+        {
+            down( a.solve_top_[k] );
+        }
+        workers().for_each( chunks, chunk( down ) );
+    }
+
     using Supernode = detail::ldlt_impl::Supernode;
 
     // The forward solve's supernode: its columns' values with its children's carried updates, solved by L_11, and its

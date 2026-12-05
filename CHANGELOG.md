@@ -10,6 +10,11 @@ solves 113), and T1, 797 of up to about 10^4 unknowns (IPOPT 678).
 - The constraints' factors applied at a solve's start (`rescale`) in a time linear in the Jacobian's entries: Eigen's
   product of an expression's diagonal and a sparse matrix evaluated the expression again for every column, a cost of
   rows times columns (3.8 s on a problem of 1.6·10^5 equations). The same results to the bit.
+- The supernodal factor's solve hands its leaf subtrees to the threads in chunks (about eight a thread) and runs the
+  supernodes above them in order on the calling thread, where it handed every task through the workers' lock: a solve's
+  work at a supernode is a few hundred entries, about the cost of the handover. On a KKT system of 3.3·10^5 rows and
+  1.3·10^5 supernodes a solve took 9.2 ms in place of 15 ms, and the iterations' solves less than half their time.
+  `SparseLdlt::solve_chunks`. The same results to the bit for any number of threads.
 
 ## 0.23.0 (2026-12-03)
 

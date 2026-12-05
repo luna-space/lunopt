@@ -2,8 +2,8 @@
 // This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was
 // not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The KKT system's supernodal factor (sparse_ldlt.hpp; docs/algorithm.md (7), section 2): solutions against a dense
-// solve, the inertia against a dense eigendecomposition, the same bits for any number of threads, a zero pivot, and the
-// patterns padded and joined.
+// solve, the inertia against a dense eigendecomposition, the same bits for any number of threads (the solve's leaves in
+// chunks too), a zero pivot, and the patterns padded and joined.
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -136,6 +136,58 @@ TEST_CASE( "The supernodal LDL^T: the same factor and solutions for any number o
         scaled *= 2.0;
         REQUIRE( many.factor( scaled ) );
         CHECK( ( many.solve( b ) - 0.5 * x1 ).cwiseAbs().maxCoeff() < 1e-12 * x1.cwiseAbs().maxCoeff() );
+    }
+}
+
+TEST_CASE( "The supernodal LDL^T: the solve's leaves in chunks on the threads, the same bits", "[ldlt]" )
+{
+    // Many dense blocks under a few rows they share: a tree of many leaves and a small top, which the solve runs as
+    // chunks of leaves on the threads and the top in order.
+    constexpr Index blocks = 1200;
+    constexpr Index size = 20;
+    constexpr Index shared = 3;
+    const Index n = blocks * size + shared;
+    std::mt19937 random( 5 );
+    std::uniform_real_distribution< double > u( -1.0, 1.0 );
+    std::vector< Triplet > entries;
+    for ( Index k = 0; k < blocks; ++k )
+    {
+        for ( Index i = 0; i < size; ++i )
+        {
+            const Index r = k * size + i;
+            entries.emplace_back( r, r, 2.0 * size + u( random ) );
+            for ( Index j = 0; j < i; ++j )
+            {
+                entries.emplace_back( r, k * size + j, u( random ) );
+            }
+        }
+        for ( Index s = 0; s < shared; ++s )
+        {
+            entries.emplace_back( blocks * size + s, k * size + size - 1, 0.01 * u( random ) );
+        }
+    }
+    for ( Index s = 0; s < shared; ++s )
+    {
+        entries.emplace_back( blocks * size + s, blocks * size + s, 10.0 );
+    }
+    LowerMatrix a( n, n );
+    a.setFromTriplets( entries.begin(), entries.end() );
+    a.makeCompressed();
+    const VectorXd b = VectorXd::LinSpaced( n, -2.0, 2.0 ).array().sin();
+    lunopt::SparseLdlt one( 1 );
+    one.analyse( a );
+    REQUIRE( one.factor( a ) );
+    const VectorXd x1 = one.solve( b );
+    const VectorXd residual = b - LowerMatrix( a.selfadjointView< Eigen::Lower >() ) * x1;
+    CHECK( residual.cwiseAbs().maxCoeff() < 1e-12 * b.cwiseAbs().maxCoeff() );
+    for ( const int threads : { 2, 5, 8 } )
+    {
+        lunopt::SparseLdlt many( threads );
+        many.analyse( a );
+        REQUIRE( many.factor( a ) );
+        INFO( threads << " threads, " << many.task_count() << " tasks, " << many.solve_chunks() << " chunks" );
+        CHECK( many.solve_chunks() > 1 );
+        CHECK( many.solve( b ) == x1 );
     }
 }
 
